@@ -11,7 +11,7 @@ export async function POST(_: Request, { params }: Context) {
   if (user.role !== "candidate") return Response.json({ error: "Only candidate accounts can sync resume facts." }, { status: 403 });
   try {
     const { resumeId } = await params;
-    return Response.json(syncResumeCoreFactsToMaster(user, resumeId));
+    return Response.json(await syncResumeCoreFactsToMaster(user, resumeId));
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not sync those career facts." }, { status: 400 });
   }

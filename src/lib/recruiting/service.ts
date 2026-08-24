@@ -49,35 +49,35 @@ export type RecruiterCandidateProfile = {
 
 function now() { return new Date().toISOString(); }
 function initials(name: string) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "GR"; }
-function verifiedSignalsForRole(userId: string, jobDescription: string) {
+async function verifiedSignalsForRole(userId: string, jobDescription: string) {
   const normalizedJob = jobDescription.toLowerCase();
-  const signals = verifiedCompetenciesForUser(userId).filter((competency) => competency.toLowerCase().split(/\s+/).some((term) => term.length > 3 && normalizedJob.includes(term)));
+  const signals = (await verifiedCompetenciesForUser(userId)).filter((competency) => competency.toLowerCase().split(/\s+/).some((term) => term.length > 3 && normalizedJob.includes(term)));
   return { signals, boost: Math.min(8, signals.length * 4) };
 }
 function blendedScore(atsScore: number, semanticScore: number, verifiedBoost: number) { return Math.min(100, Math.round(atsScore * .84 + semanticScore * .12 + verifiedBoost)); }
-function organizationFor(user: SessionUser) {
-  const existing = db.prepare(["SELECT organizations.id, organizations.name", "FROM organization_memberships JOIN organizations ON organizations.id = organization_memberships.organization_id", "WHERE organization_memberships.user_id = ? LIMIT 1"].join(" ")).get(user.id) as { id: string; name: string } | undefined;
+async function organizationFor(user: SessionUser) {
+  const existing = await db.get<{ id: string; name: string }>(["SELECT organizations.id, organizations.name", "FROM organization_memberships JOIN organizations ON organizations.id = organization_memberships.organization_id", "WHERE organization_memberships.user_id = ? LIMIT 1"].join(" "), [user.id]);
   if (existing) return existing;
   if (user.role !== "recruiter" && user.role !== "admin") throw new Error("Recruiter access is required.");
   const id = randomToken(16);
   const name = user.fullName + " hiring team";
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + user.id.slice(0, 6);
-  db.transaction(() => {
-    db.prepare("INSERT INTO organizations (id, name, slug, created_at) VALUES (?, ?, ?, ?)").run(id, name, slug, now());
-    db.prepare("INSERT INTO organization_memberships (organization_id, user_id, role) VALUES (?, ?, 'owner')").run(id, user.id);
-  })();
+  await db.transaction(async (transaction) => {
+    await transaction.run("INSERT INTO organizations (id, name, slug, created_at) VALUES (?, ?, ?, ?)", [id, name, slug, now()]);
+    await transaction.run("INSERT INTO organization_memberships (organization_id, user_id, role) VALUES (?, ?, 'owner')", [id, user.id]);
+  });
   return { id, name };
 }
 
-function applicationsForOrganization(organizationId: string): RecruiterApplication[] {
-  const rows = db.prepare([
+async function applicationsForOrganization(organizationId: string): Promise<RecruiterApplication[]> {
+  const rows = await db.all<{ id: string; status: ApplicationStatus; created_at: string; updated_at: string; full_name: string; job_title: string; frozen_content_json: string; revision_number: number | null }>([
     "SELECT job_applications.id, job_applications.status, job_applications.created_at, job_applications.updated_at,",
     "users.full_name, jobs.title AS job_title, COALESCE(resume_revisions.content_json, resumes.content_json) AS frozen_content_json, resume_revisions.revision_number",
     "FROM job_applications JOIN jobs ON jobs.id = job_applications.job_id",
     "JOIN users ON users.id = job_applications.user_id JOIN resumes ON resumes.id = job_applications.resume_id",
     "LEFT JOIN resume_revisions ON resume_revisions.id = job_applications.resume_revision_id",
     "WHERE jobs.organization_id = ? ORDER BY job_applications.updated_at DESC LIMIT 100",
-  ].join(" ")).all(organizationId) as { id: string; status: ApplicationStatus; created_at: string; updated_at: string; full_name: string; job_title: string; frozen_content_json: string; revision_number: number | null }[];
+  ].join(" "), [organizationId]);
   return rows.flatMap((row) => {
     try {
       const resume = JSON.parse(row.frozen_content_json) as ResumeDocument;
@@ -88,24 +88,24 @@ function applicationsForOrganization(organizationId: string): RecruiterApplicati
   });
 }
 
-function discoverableCandidateResumes(): CandidateResumeRow[] {
-  if (!currentPlatformSettings().marketplaceDiscoveryEnabled) return [];
-  return db.prepare([
+async function discoverableCandidateResumes(): Promise<CandidateResumeRow[]> {
+  if (!(await currentPlatformSettings()).marketplaceDiscoveryEnabled) return [];
+  return db.all<CandidateResumeRow>([
     "SELECT users.id AS candidate_id, users.full_name, resumes.id AS resume_id, resumes.content_json, resumes.updated_at",
     "FROM users JOIN resumes ON resumes.owner_id = users.id",
     "WHERE users.role = 'candidate' AND users.is_discoverable = 1",
     "ORDER BY resumes.updated_at DESC LIMIT 300",
-  ].join(" ")).all() as CandidateResumeRow[];
+  ].join(" "));
 }
 
-function bestResumeMatchesForJob(rows: CandidateResumeRow[], job: Pick<JobRow, "title" | "description"> | null): CandidateResumeMatch[] {
+async function bestResumeMatchesForJob(rows: CandidateResumeRow[], job: Pick<JobRow, "title" | "description"> | null): Promise<CandidateResumeMatch[]> {
   const bestByCandidate = new Map<string, CandidateResumeMatch>();
   for (const row of rows) {
     try {
       const resume = JSON.parse(row.content_json) as ResumeDocument;
       const report = job ? analyzeResume(resume, job.description) : null;
       const semantic = job ? semanticMatch(resume, job.description) : { score: 0 };
-      const verified = job ? verifiedSignalsForRole(row.candidate_id, job.description) : { signals: [], boost: 0 };
+      const verified = job ? await verifiedSignalsForRole(row.candidate_id, job.description) : { signals: [], boost: 0 };
       const match: CandidateResumeMatch = {
         candidateId: row.candidate_id,
         name: row.full_name,
@@ -129,23 +129,23 @@ function bestResumeMatchesForJob(rows: CandidateResumeRow[], job: Pick<JobRow, "
   return [...bestByCandidate.values()].toSorted((left, right) => right.score - left.score || right.updatedAt.localeCompare(left.updatedAt));
 }
 
-export function getRecruiterDashboard(user: SessionUser): RecruiterDashboardData {
-  const organization = organizationFor(user);
-  const jobs = db.prepare("SELECT id, title, company, location, employment_type, description, status, created_at FROM jobs WHERE organization_id = ? ORDER BY created_at DESC").all(organization.id) as JobRow[];
+export async function getRecruiterDashboard(user: SessionUser): Promise<RecruiterDashboardData> {
+  const organization = await organizationFor(user);
+  const jobs = await db.all<JobRow>("SELECT id, title, company, location, employment_type, description, status, created_at FROM jobs WHERE organization_id = ? ORDER BY created_at DESC", [organization.id]);
   const primaryJob = jobs.find((job) => job.status === "published") || jobs[0];
-  const sourceCandidateResumes = discoverableCandidateResumes();
-  const jobAnalytics = jobs.map((job) => {
+  const sourceCandidateResumes = await discoverableCandidateResumes();
+  const jobAnalytics = await Promise.all(jobs.map(async (job) => {
     const funnel: Record<ApplicationStatus, number> = { submitted: 0, reviewing: 0, interview: 0, offer: 0, rejected: 0, withdrawn: 0 };
-    const applicationRows = db.prepare("SELECT status FROM job_applications WHERE job_id = ?").all(job.id) as { status: ApplicationStatus }[];
+    const applicationRows = await db.all<{ status: ApplicationStatus }>("SELECT status FROM job_applications WHERE job_id = ?", [job.id]);
     for (const application of applicationRows) funnel[application.status] += 1;
     const gapCountsForJob = new Map<string, number>();
-    const matches = bestResumeMatchesForJob(sourceCandidateResumes, job);
+    const matches = await bestResumeMatchesForJob(sourceCandidateResumes, job);
     for (const match of matches) for (const gap of match.missing) gapCountsForJob.set(gap, (gapCountsForJob.get(gap) || 0) + 1);
     const averageFit = matches.length ? Math.round(matches.reduce((sum, match) => sum + match.score, 0) / matches.length) : 0;
     return { jobId: job.id, title: job.title, applicants: applicationRows.length, averageFit, commonGap: [...gapCountsForJob.entries()].toSorted((left, right) => right[1] - left[1])[0]?.[0] || "No pool gap yet", funnel } satisfies RecruiterJobAnalytics;
-  });
+  }));
 
-  const bestMatches = bestResumeMatchesForJob(sourceCandidateResumes, primaryJob || null);
+  const bestMatches = await bestResumeMatchesForJob(sourceCandidateResumes, primaryJob || null);
   const gapCounts = new Map<string, number>();
   for (const match of bestMatches) for (const gap of match.missing) gapCounts.set(gap, (gapCounts.get(gap) || 0) + 1);
   const candidates = bestMatches.map((match, index) => {
@@ -165,7 +165,7 @@ export function getRecruiterDashboard(user: SessionUser): RecruiterDashboardData
   });
   const averageFit = candidates.length ? Math.round(candidates.reduce((sum, candidate) => sum + candidate.score, 0) / candidates.length) : 0;
   const commonGap = [...gapCounts.entries()].toSorted((left, right) => right[1] - left[1])[0]?.[0] || "No common gap yet";
-  return { organizationName: organization.name, jobs, candidates, applications: applicationsForOrganization(organization.id), jobAnalytics, qualifiedPool: candidates.length, averageFit, commonGap };
+  return { organizationName: organization.name, jobs, candidates, applications: await applicationsForOrganization(organization.id), jobAnalytics, qualifiedPool: candidates.length, averageFit, commonGap };
 }
 
 /**
@@ -173,31 +173,30 @@ export function getRecruiterDashboard(user: SessionUser): RecruiterDashboardData
  * Contact channels stay in the candidate's protected profile and are never
  * serialized into the recruiter workspace.
  */
-export function getRecruiterCandidateProfile(user: SessionUser, candidateId: string, resumeId?: string): RecruiterCandidateProfile | null {
+export async function getRecruiterCandidateProfile(user: SessionUser, candidateId: string, resumeId?: string): Promise<RecruiterCandidateProfile | null> {
   if (user.role !== "recruiter" && user.role !== "admin") throw new Error("Recruiter access is required.");
-  if (!currentPlatformSettings().marketplaceDiscoveryEnabled) return null;
-  const organization = organizationFor(user);
+  if (!(await currentPlatformSettings()).marketplaceDiscoveryEnabled) return null;
+  const organization = await organizationFor(user);
   const requestedResumeId = resumeId?.trim();
   const candidate = requestedResumeId
-    ? db.prepare([
+    ? await db.get<{ id: string; full_name: string; content_json: string }>([
       "SELECT users.id, users.full_name, resumes.content_json",
       "FROM users JOIN resumes ON resumes.owner_id = users.id",
       "WHERE users.id = ? AND resumes.id = ? AND users.role = 'candidate' AND users.is_discoverable = 1 LIMIT 1",
-    ].join(" ")).get(candidateId, requestedResumeId) as { id: string; full_name: string; content_json: string } | undefined
-    : db.prepare([
+    ].join(" "), [candidateId, requestedResumeId])
+    : await db.get<{ id: string; full_name: string; content_json: string }>([
       "SELECT users.id, users.full_name, resumes.content_json",
       "FROM users JOIN resumes ON resumes.owner_id = users.id AND resumes.is_master = 1",
       "WHERE users.id = ? AND users.role = 'candidate' AND users.is_discoverable = 1 LIMIT 1",
-    ].join(" ")).get(candidateId) as { id: string; full_name: string; content_json: string } | undefined;
+    ].join(" "), [candidateId]);
   if (!candidate) return null;
 
   try {
     const resume = JSON.parse(candidate.content_json) as ResumeDocument;
-    const targetJob = db.prepare("SELECT title, description FROM jobs WHERE organization_id = ? AND status = 'published' ORDER BY created_at DESC LIMIT 1")
-      .get(organization.id) as { title: string; description: string } | undefined;
+    const targetJob = await db.get<{ title: string; description: string }>("SELECT title, description FROM jobs WHERE organization_id = ? AND status = 'published' ORDER BY created_at DESC LIMIT 1", [organization.id]);
     const report = targetJob ? analyzeResume(resume, targetJob.description) : null;
     const semantic = targetJob ? semanticMatch(resume, targetJob.description) : { score: 0 };
-    const verified = targetJob ? verifiedSignalsForRole(candidate.id, targetJob.description) : { signals: [], boost: 0 };
+    const verified = targetJob ? await verifiedSignalsForRole(candidate.id, targetJob.description) : { signals: [], boost: 0 };
     return {
       id: candidate.id,
       name: candidate.full_name,
@@ -222,26 +221,27 @@ export function getRecruiterCandidateProfile(user: SessionUser, candidateId: str
   }
 }
 
-export function getPublicJobs(): PublicJob[] {
-  return db.prepare("SELECT id, title, company, location, employment_type, description, created_at FROM jobs WHERE status = 'published' ORDER BY created_at DESC LIMIT 50").all() as PublicJob[];
+export async function getPublicJobs(): Promise<PublicJob[]> {
+  return db.all<PublicJob>("SELECT id, title, company, location, employment_type, description, created_at FROM jobs WHERE status = 'published' ORDER BY created_at DESC LIMIT 50");
 }
 
-export function getPublishedJob(jobId: string): PublicJob | null {
-  return db.prepare("SELECT id, title, company, location, employment_type, description, created_at FROM jobs WHERE id = ? AND status = 'published' LIMIT 1").get(jobId) as PublicJob | undefined || null;
+export async function getPublishedJob(jobId: string): Promise<PublicJob | null> {
+  return (await db.get<PublicJob>("SELECT id, title, company, location, employment_type, description, created_at FROM jobs WHERE id = ? AND status = 'published' LIMIT 1", [jobId])) || null;
 }
 
-export function getCandidateJobFeed(user: SessionUser): { masterResumeId: string; jobs: CandidateJobMatch[] } {
+export async function getCandidateJobFeed(user: SessionUser): Promise<{ masterResumeId: string; jobs: CandidateJobMatch[] }> {
   if (user.role !== "candidate") throw new Error("Candidate access is required.");
-  const resume = getMasterResume(user);
-  const profile = getCareerProfile(user);
-  const jobs = getPublicJobs();
-  const applications = db.prepare("SELECT id, job_id, user_id, resume_id, resume_revision_id, status, created_at, updated_at FROM job_applications WHERE user_id = ?")
-    .all(user.id) as ApplicationRow[];
+  const [resume, profile, jobs, applications] = await Promise.all([
+    getMasterResume(user),
+    getCareerProfile(user),
+    getPublicJobs(),
+    db.all<ApplicationRow>("SELECT id, job_id, user_id, resume_id, resume_revision_id, status, created_at, updated_at FROM job_applications WHERE user_id = ?", [user.id]),
+  ]);
   const applicationsByJob = new Map(applications.map((application) => [application.job_id, application]));
-  const matches = jobs.map((job) => {
+  const matches = await Promise.all(jobs.map(async (job) => {
     const report = analyzeResume(resume, job.description);
     const semantic = semanticMatch(resume, job.description);
-    const verified = verifiedSignalsForRole(user.id, job.description);
+    const verified = await verifiedSignalsForRole(user.id, job.description);
     const preferenceMatch = [
       ...profile.preferences.roles.map((role) => job.title.toLowerCase().includes(role.toLowerCase())),
       ...profile.preferences.locations.map((location) => job.location.toLowerCase().includes(location.toLowerCase())),
@@ -260,54 +260,55 @@ export function getCandidateJobFeed(user: SessionUser): { masterResumeId: string
       gaps: [...report.requirements.filter((item) => item.status === "missing").slice(0, 2).map((item) => "Strengthen " + item.requirement + " only if you can support it"), ...semantic.missingConcepts.slice(0, 1).map((concept) => "Show " + concept + " only where your experience supports it")].slice(0, 3),
       applicationStatus: applicationsByJob.get(job.id)?.status || null,
     } satisfies CandidateJobMatch;
-  }).sort((left, right) => right.score - left.score);
+  }));
+  matches.sort((left, right) => right.score - left.score);
   return { masterResumeId: resume.id, jobs: matches };
 }
 
-export function submitCandidateApplication(user: SessionUser, input: { jobId: string; resumeId?: string }) {
+export async function submitCandidateApplication(user: SessionUser, input: { jobId: string; resumeId?: string }) {
   if (user.role !== "candidate") throw new Error("Only candidate accounts can submit an application.");
-  const job = getPublishedJob(input.jobId);
+  const job = await getPublishedJob(input.jobId);
   if (!job) throw new Error("That job is not accepting applications.");
-  const resume = getResumeForUser(user, input.resumeId || getMasterResume(user).id);
-  const latestRevision = db.prepare("SELECT id FROM resume_revisions WHERE resume_id = ? ORDER BY revision_number DESC LIMIT 1").get(resume.id) as { id: string } | undefined;
-  const existing = db.prepare("SELECT id, status FROM job_applications WHERE job_id = ? AND user_id = ? LIMIT 1").get(job.id, user.id) as { id: string; status: ApplicationStatus } | undefined;
+  const master = input.resumeId ? null : await getMasterResume(user);
+  const resume = await getResumeForUser(user, input.resumeId || master!.id);
+  const [latestRevision, existing] = await Promise.all([
+    db.get<{ id: string }>("SELECT id FROM resume_revisions WHERE resume_id = ? ORDER BY revision_number DESC LIMIT 1", [resume.id]),
+    db.get<{ id: string; status: ApplicationStatus }>("SELECT id, status FROM job_applications WHERE job_id = ? AND user_id = ? LIMIT 1", [job.id, user.id]),
+  ]);
   if (existing && existing.status !== "withdrawn") throw new Error("You have already applied to this role.");
   const timestamp = now();
   const id = existing?.id || randomToken(16);
   if (existing) {
-    db.prepare("UPDATE job_applications SET resume_id = ?, resume_revision_id = ?, status = 'submitted', updated_at = ? WHERE id = ?")
-      .run(resume.id, latestRevision?.id || null, timestamp, id);
+    await db.run("UPDATE job_applications SET resume_id = ?, resume_revision_id = ?, status = 'submitted', updated_at = ? WHERE id = ?", [resume.id, latestRevision?.id || null, timestamp, id]);
   } else {
-    db.prepare("INSERT INTO job_applications (id, job_id, user_id, resume_id, resume_revision_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)")
-      .run(id, job.id, user.id, resume.id, latestRevision?.id || null, timestamp, timestamp);
+    await db.run("INSERT INTO job_applications (id, job_id, user_id, resume_id, resume_revision_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)", [id, job.id, user.id, resume.id, latestRevision?.id || null, timestamp, timestamp]);
   }
-  recordAuditEvent({ action: "application.submitted", resourceType: "job_application", resourceId: id, userId: user.id, metadata: { jobId: job.id, resumeId: resume.id } });
+  await recordAuditEvent({ action: "application.submitted", resourceType: "job_application", resourceId: id, userId: user.id, metadata: { jobId: job.id, resumeId: resume.id } });
   return { id, jobId: job.id, resumeId: resume.id, status: "submitted" as const, createdAt: timestamp };
 }
 
-export function updateApplicationStatus(user: SessionUser, applicationId: string, status: ApplicationStatus) {
+export async function updateApplicationStatus(user: SessionUser, applicationId: string, status: ApplicationStatus) {
   if (user.role !== "recruiter" && user.role !== "admin") throw new Error("Recruiter access is required.");
-  const application = db.prepare([
+  const application = await db.get<{ id: string }>([
     "SELECT job_applications.id, jobs.organization_id FROM job_applications JOIN jobs ON jobs.id = job_applications.job_id",
     "JOIN organization_memberships ON organization_memberships.organization_id = jobs.organization_id",
     "WHERE job_applications.id = ? AND organization_memberships.user_id = ? LIMIT 1",
-  ].join(" ")).get(applicationId, user.id) as { id: string } | undefined;
+  ].join(" "), [applicationId, user.id]);
   if (!application) throw new Error("That application is not in your organization.");
-  db.prepare("UPDATE job_applications SET status = ?, updated_at = ? WHERE id = ?").run(status, now(), applicationId);
-  recordAuditEvent({ action: "application.status_updated", resourceType: "job_application", resourceId: applicationId, userId: user.id, metadata: { status } });
+  await db.run("UPDATE job_applications SET status = ?, updated_at = ? WHERE id = ?", [status, now(), applicationId]);
+  await recordAuditEvent({ action: "application.status_updated", resourceType: "job_application", resourceId: applicationId, userId: user.id, metadata: { status } });
   return { id: applicationId, status };
 }
 
-export function postRecruiterJob(user: SessionUser, input: { title: string; company: string; location: string; description: string; employmentType?: string }) {
-  const organization = organizationFor(user);
+export async function postRecruiterJob(user: SessionUser, input: { title: string; company: string; location: string; description: string; employmentType?: string }) {
+  const organization = await organizationFor(user);
   const title = input.title.trim();
   const company = input.company.trim();
   const location = input.location.trim();
   const description = input.description.trim();
   if (title.length < 3 || title.length > 120 || company.length < 2 || company.length > 120 || location.length < 2 || location.length > 120 || description.length < 80 || description.length > 12000) throw new Error("Add a title, company, location, and a job description of at least 80 characters.");
   const job: JobRow = { id: randomToken(16), title, company, location, employment_type: input.employmentType === "Part-time" || input.employmentType === "Contract" ? input.employmentType : "Full-time", description, status: "published", created_at: now() };
-  db.prepare("INSERT INTO jobs (id, organization_id, title, company, location, employment_type, description, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(job.id, organization.id, job.title, job.company, job.location, job.employment_type, job.description, job.status, job.created_at);
-  recordAuditEvent({ action: "job.published", resourceType: "job", resourceId: job.id, userId: user.id, organizationId: organization.id });
+  await db.run("INSERT INTO jobs (id, organization_id, title, company, location, employment_type, description, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [job.id, organization.id, job.title, job.company, job.location, job.employment_type, job.description, job.status, job.created_at]);
+  await recordAuditEvent({ action: "job.published", resourceType: "job", resourceId: job.id, userId: user.id, organizationId: organization.id });
   return job;
 }

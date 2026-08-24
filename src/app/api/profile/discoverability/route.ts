@@ -8,7 +8,7 @@ export async function PATCH(request: Request) {
   try {
     const input = await request.json() as { isDiscoverable?: unknown };
     if (typeof input.isDiscoverable !== "boolean") return Response.json({ error: "Choose a valid visibility setting." }, { status: 400 });
-    return Response.json({ isDiscoverable: updateDiscoverability(user, input.isDiscoverable) });
+    return Response.json({ isDiscoverable: await updateDiscoverability(user, input.isDiscoverable) });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not update visibility." }, { status: 400 });
   }

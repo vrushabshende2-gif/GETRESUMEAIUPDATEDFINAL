@@ -9,5 +9,5 @@ export const metadata: Metadata = { title: "Recruiter space" };
 
 export default async function RecruiterPage() {
   const user = await currentSession();
-  return !user || user.role === "candidate" ? <RoleGuard area="recruiter workspace" requiredRole="recruiter" /> : <RecruiterDashboard initialData={getRecruiterDashboard(user)} />;
+  return !user || user.role === "candidate" ? <RoleGuard area="recruiter workspace" requiredRole="recruiter" /> : <RecruiterDashboard initialData={await getRecruiterDashboard(user)} />;
 }

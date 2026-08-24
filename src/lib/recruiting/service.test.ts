@@ -42,7 +42,7 @@ describe("candidate job matching and applications", () => {
     const recruiter: SessionUser = { id: "recruiter-1", fullName: "Nadia Singh", email: "nadia@example.com", role: "recruiter", isDiscoverable: false };
     insertUser(database.db, candidate);
     insertUser(database.db, recruiter);
-    const job = recruiting.postRecruiterJob(recruiter, {
+    const job = await recruiting.postRecruiterJob(recruiter, {
       title: "Senior Product Manager, Growth",
       company: "Juniper",
       location: "Bengaluru · Hybrid",
@@ -50,42 +50,43 @@ describe("candidate job matching and applications", () => {
       description: "Lead B2B SaaS activation and retention. Partner with engineering, design, and data using SQL, experimentation, user research, customer onboarding, and stakeholder management.",
     });
 
-    const feed = recruiting.getCandidateJobFeed(candidate);
+    const feed = await recruiting.getCandidateJobFeed(candidate);
     expect(feed.jobs).toHaveLength(1);
     expect(feed.jobs[0]).toMatchObject({ id: job.id, applicationStatus: null });
     expect(feed.jobs[0].score).toBeGreaterThan(0);
 
     const resumes = await import("@/lib/db/resumes");
-    const branch = resumes.createResumeBranch(candidate, { parentResumeId: feed.masterResumeId, name: "Growth role version", targetJobId: job.id });
-    resumes.saveResume(candidate, branch.resume.id, {
+    const branch = await resumes.createResumeBranch(candidate, { parentResumeId: feed.masterResumeId, name: "Growth role version", targetJobId: job.id });
+    await resumes.saveResume(candidate, branch.resume.id, {
       ...branch.resume,
       title: "Growth Product Manager",
       summary: "Product manager with B2B SaaS growth evidence across SQL, experimentation, user research, and customer onboarding.",
       skills: ["Product management", "B2B SaaS", "SQL", "Experimentation", "User research", "Customer onboarding"],
     }, "Tailored for growth role");
 
-    const rankedCandidate = recruiting.getRecruiterDashboard(recruiter).candidates.find((item) => item.id === candidate.id);
-    expect(recruiting.getRecruiterDashboard(recruiter).candidates).toHaveLength(1);
+    const recruiterDashboard = await recruiting.getRecruiterDashboard(recruiter);
+    const rankedCandidate = recruiterDashboard.candidates.find((item) => item.id === candidate.id);
+    expect(recruiterDashboard.candidates).toHaveLength(1);
     expect(rankedCandidate).toMatchObject({ resumeId: branch.resume.id, role: "Growth Product Manager" });
-    expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id, branch.resume.id)).toMatchObject({ id: candidate.id, name: candidate.fullName, title: "Growth Product Manager", match: { targetJobTitle: job.title } });
-    expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id, branch.resume.id)).not.toHaveProperty("email");
+    await expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id, branch.resume.id)).resolves.toMatchObject({ id: candidate.id, name: candidate.fullName, title: "Growth Product Manager", match: { targetJobTitle: job.title } });
+    await expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id, branch.resume.id)).resolves.not.toHaveProperty("email");
 
-    const application = recruiting.submitCandidateApplication(candidate, { jobId: job.id, resumeId: feed.masterResumeId });
+    const application = await recruiting.submitCandidateApplication(candidate, { jobId: job.id, resumeId: feed.masterResumeId });
     const stored = database.db.prepare("SELECT resume_id, resume_revision_id, status FROM job_applications WHERE id = ?").get(application.id) as { resume_id: string; resume_revision_id: string | null; status: string };
     expect(stored).toMatchObject({ resume_id: feed.masterResumeId, status: "submitted" });
     expect(stored.resume_revision_id).toBeTruthy();
-    expect(recruiting.getCandidateJobFeed(candidate).jobs[0].applicationStatus).toBe("submitted");
-    expect(recruiting.getRecruiterDashboard(recruiter).applications).toEqual(expect.arrayContaining([expect.objectContaining({ id: application.id, status: "submitted", jobTitle: job.title })]));
+    expect((await recruiting.getCandidateJobFeed(candidate)).jobs[0].applicationStatus).toBe("submitted");
+    expect((await recruiting.getRecruiterDashboard(recruiter)).applications).toEqual(expect.arrayContaining([expect.objectContaining({ id: application.id, status: "submitted", jobTitle: job.title })]));
 
-    const currentResume = resumes.getMasterResume(candidate);
-    resumes.saveResume(candidate, currentResume.id, { ...currentResume, title: "Changed after submission" }, "Changed title after applying");
-    expect(recruiting.getRecruiterDashboard(recruiter).applications.find((item) => item.id === application.id)?.candidateRole)
+    const currentResume = await resumes.getMasterResume(candidate);
+    await resumes.saveResume(candidate, currentResume.id, { ...currentResume, title: "Changed after submission" }, "Changed title after applying");
+    expect((await recruiting.getRecruiterDashboard(recruiter)).applications.find((item) => item.id === application.id)?.candidateRole)
       .toBe("Your professional title");
 
-    expect(recruiting.updateApplicationStatus(recruiter, application.id, "interview")).toEqual({ id: application.id, status: "interview" });
-    expect(recruiting.getRecruiterDashboard(recruiter).applications.find((item) => item.id === application.id)?.status).toBe("interview");
+    await expect(recruiting.updateApplicationStatus(recruiter, application.id, "interview")).resolves.toEqual({ id: application.id, status: "interview" });
+    expect((await recruiting.getRecruiterDashboard(recruiter)).applications.find((item) => item.id === application.id)?.status).toBe("interview");
 
     database.db.prepare("UPDATE users SET is_discoverable = 0 WHERE id = ?").run(candidate.id);
-    expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id)).toBeNull();
+    await expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id)).resolves.toBeNull();
   });
 });

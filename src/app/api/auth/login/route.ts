@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   const client = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "anonymous";
-  if (!consumeRateLimit("login:" + client, 6, 60_000)) return Response.json({ error: "Too many sign-in attempts. Please wait a minute." }, { status: 429 });
+  if (!(await consumeRateLimit("login:" + client, 6, 60_000))) return Response.json({ error: "Too many sign-in attempts. Please wait a minute." }, { status: 429 });
   try {
     const input = await request.json() as { email?: unknown; password?: unknown };
     if (typeof input.email !== "string" || typeof input.password !== "string") return Response.json({ error: "Enter your email and password." }, { status: 400 });

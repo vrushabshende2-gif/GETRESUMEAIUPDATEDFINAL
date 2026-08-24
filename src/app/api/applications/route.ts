@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     if (typeof input.jobId !== "string" || !input.jobId || (input.resumeId !== undefined && typeof input.resumeId !== "string")) {
       return Response.json({ error: "Choose an open job and a valid resume." }, { status: 400 });
     }
-    return Response.json({ application: submitCandidateApplication(user, { jobId: input.jobId, resumeId: input.resumeId }) }, { status: 201 });
+    return Response.json({ application: await submitCandidateApplication(user, { jobId: input.jobId, resumeId: input.resumeId }) }, { status: 201 });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not submit that application." }, { status: 400 });
   }

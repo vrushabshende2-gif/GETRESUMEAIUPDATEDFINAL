@@ -14,7 +14,7 @@ An evidence-led resume platform that helps candidates tailor ATS-friendly resume
 
 ## Free-only operating model
 
-The application uses free/open-source runtime dependencies: Next.js, SQLite, pdf-lib, native `fetch`, and Docker. It deliberately has no paid AI fallback or payment integration.
+The application uses free/open-source runtime dependencies: Next.js, Neon’s serverless PostgreSQL driver, SQLite for local one-instance development, pdf-lib, native `fetch`, and Docker. It deliberately has no paid AI fallback or payment integration.
 
 For AI, configure a Google Gemini Developer API key that remains on its Free Tier. The default model is gemini-3.1-flash-lite; it is configurable because provider availability and free quotas can change. The free tier has rate limits and may use submitted content to improve the provider's products, so the product requires informed opt-in before a generation request. Do not add billing or a paid fallback if the zero-cost constraint must remain absolute. ATS diagnostics are deterministic guidance, not a guarantee of an ATS pass or job outcome.
 
@@ -26,6 +26,7 @@ For verification email, configure a Resend API key with Sending access. During l
 2. Copy .env.example to .env.
 3. Fill GEMINI_API_KEY for AI generation, then set RESEND_API_KEY and EMAIL_FROM for email delivery.
    To provision a platform administrator securely, add their exact verified email to ADMIN_EMAILS before they sign up.
+   For a Vercel deployment, also add a free Neon pooled PostgreSQL connection string as DATABASE_URL and run `npm run db:migrate:postgres` once.
 4. Install packages and run the application:
 
     npm install
@@ -41,6 +42,8 @@ Open http://localhost:3000. Without email configuration in development, the veri
     npm run build
     npm run start
     npm run preflight:deploy
+    npm run db:migrate:postgres
+    npm run db:import:sqlite
 
 ## Docker
 
@@ -48,23 +51,27 @@ Create .env from .env.example, then run:
 
     docker compose up --build
 
-SQLite data is mounted in the named getresume-data volume. Use a managed, encrypted database before treating a multi-instance deployment as production-ready; local SQLite is intentionally chosen here to keep the project cost-free and self-contained.
+SQLite data is mounted in the named getresume-data volume. It is a cost-free local and one-instance option. For Vercel or any serverless deployment, configure Neon Postgres so data persists across invocations and deployments.
 
-`Dockerfile` includes a health check at `/api/health` and `.dockerignore` ensures `.env` is never baked into the image. Run this SQLite build as **one long-lived instance with a persistent volume**. Do not deploy it as a serverless or horizontally scaled service: the database file and in-memory rate limits are instance-local. A future multi-instance launch needs credentials for a managed Postgres database, shared rate-limit store, and object storage; those third-party accounts have not been configured in this repository.
+`Dockerfile` includes a health check at `/api/health` and `.dockerignore` ensures `.env` is never baked into the image. Run SQLite mode only as **one long-lived instance with a persistent volume**. For serverless or multi-instance use, set `DATABASE_URL` so the same application runs on the included shared Postgres adapter.
 
-### Managed Postgres preparation
+### Neon Postgres for a zero-cost serverless deployment
 
-The repository contains a dependency-free migration package for a free-tier PostgreSQL provider such as Neon. It prepares the schema and exports the existing SQLite data, but it does not silently switch the running application to a different database backend.
+The runtime has one asynchronous repository layer. It uses SQLite when no `DATABASE_URL` is configured locally and uses Postgres automatically outside test mode when a `DATABASE_URL` is present. The user-facing contracts—accounts, locked contacts, resumes, revisions, ATS history, AI traces, queue tasks, and audit logs—remain the same.
 
-1. Create an empty Postgres database and set `DATABASE_URL` only in your shell or deployment environment.
-2. Apply [schema.sql](infra/postgres/schema.sql) with your provider’s `psql` connection command.
-3. Export and import the local data:
+1. Create a free Neon project and copy its **pooled** PostgreSQL connection string. Put it in `DATABASE_URL` locally and in Vercel’s Production environment variables. Never commit it.
+2. Apply the idempotent schema once:
 
-       node scripts/export-sqlite-to-postgres.mjs | psql "$DATABASE_URL"
+       npm run db:migrate:postgres
 
-4. Verify row counts and a candidate/recruiter workflow in a staging environment before enabling a multi-instance runtime.
+3. If local SQLite already contains accounts or resumes, first run `npm run backup:db`, then migrate those rows safely:
 
-The application runtime still deliberately uses SQLite until an asynchronous Postgres repository migration is completed and tested; setting `DATABASE_URL` alone does not redirect production traffic.
+       npm run db:import:sqlite
+
+   Existing matching rows are preserved. The older `scripts/export-sqlite-to-postgres.mjs` remains available when using a local `psql` workflow.
+4. Deploy with `DATABASE_URL` set. The `/api/health` response reports `databaseDriver: "postgres"` when the app is using persistent Postgres.
+
+Neon’s free allowance and Vercel Hobby limits can change, and a hobby deployment is appropriate for a personal/portfolio launch rather than a contractual production SLA. The application has no paid database, worker, or AI fallback.
 
 Before deploying, run `npm run preflight:deploy`. It checks that required production configuration exists without printing any secret value, warns about Resend’s development sender, and refuses a launch that omits the protected task-runner secret.
 
@@ -78,7 +85,7 @@ The command reads DATABASE_PATH (or data/getresume.db) and writes a timestamped 
 
 ### Durable background tasks
 
-The application has a durable SQLite outbox for expired OTP/session cleanup and every full Gemini workflow: résumé drafts, career positioning, interview preparation, recruiter job-description review, and builder-wide assistant proposals. Configure `TASK_RUNNER_SECRET` with a long random value (for example, `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`). The production entrypoint invokes its protected internal task route shortly after startup and every 15 seconds, so the browser can safely poll a durable generation ID instead of holding one long AI request open. The worker claims tasks transactionally, retries failures with bounded backoff, redacts contact details from the AI job payload, validates cached and generated output before it is shown, and records terminal failures. For a managed multi-instance deployment, keep the same task contract but move the table/worker to a shared Postgres-backed queue.
+The application has a durable outbox for expired OTP/session cleanup and every full Gemini workflow: résumé drafts, career positioning, interview preparation, recruiter job-description review, and builder-wide assistant proposals. Configure `TASK_RUNNER_SECRET` with a long random value (for example, `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`). On a long-lived Node host, the production entrypoint invokes its protected internal task route shortly after startup and every 15 seconds. On a Vercel-style serverless host, every authenticated generation-status request advances one durable task before reading its own status, so no paid always-on worker or cron is required. The worker claims tasks transactionally, retries failures with bounded backoff, redacts contact details from the AI job payload, validates cached and generated output before it is shown, and records terminal failures.
 
 ## Key folders
 
@@ -86,7 +93,7 @@ The application has a durable SQLite outbox for expired OTP/session cleanup and 
     src/components          Interactive studio, auth, jobs, review, assessment, and recruiter UI
     src/lib/ai              Gemini prompt boundary, trace/cache gateway, response validation, and rate limiting
     src/lib/auth            Password hashing, OTPs, sessions, and visibility updates
-    src/lib/db              SQLite schema and resume persistence
+    src/lib/db              SQLite/Postgres adapter, schema, and resume persistence
     src/lib/assessments     Question catalog and server-side scoring
     src/lib/recruiting      Organization, job publishing, and privacy-aware candidate ranking
     src/lib/pdf             Server-side ATS-safe PDF generator

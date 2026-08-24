@@ -11,10 +11,13 @@ export default async function StudioPage({ searchParams }: { searchParams: Promi
   const user = await currentSession();
   if (!user) return null;
   const { job, resume: resumeId } = await searchParams;
-  const targetJob = typeof job === "string" ? getPublishedJob(job) : null;
-  const workspace = getResumeWorkspace(user);
+  const [targetJob, workspace, profileContact] = await Promise.all([
+    typeof job === "string" ? getPublishedJob(job) : Promise.resolve(null),
+    getResumeWorkspace(user),
+    getProfileContact(user),
+  ]);
   const selectedResume = typeof resumeId === "string" && workspace.resumes.some((item) => item.id === resumeId)
-    ? getResumeForUser(user, resumeId)
+    ? await getResumeForUser(user, resumeId)
     : workspace.activeResume;
-  return <ResumeStudio initialWorkspace={{ ...workspace, activeResume: selectedResume }} initialProfileContact={getProfileContact(user)} initialTargetJob={targetJob ? { id: targetJob.id, title: targetJob.title, description: targetJob.description } : undefined} />;
+  return <ResumeStudio initialWorkspace={{ ...workspace, activeResume: selectedResume }} initialProfileContact={profileContact} initialTargetJob={targetJob ? { id: targetJob.id, title: targetJob.title, description: targetJob.description } : undefined} />;
 }

@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const user = await currentSession();
   if (!user) return Response.json({ error: "Sign in to view your resume workspace." }, { status: 401 });
-  return Response.json(getResumeWorkspace(user), { headers: { "Cache-Control": "private, no-store" } });
+  return Response.json(await getResumeWorkspace(user), { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
     if (input.targetJobId !== undefined && input.targetJobId !== null && typeof input.targetJobId !== "string") {
       return Response.json({ error: "The target job is not valid." }, { status: 400 });
     }
-    return Response.json(createResumeBranch(user, {
+    return Response.json(await createResumeBranch(user, {
       name: input.name,
       parentResumeId: input.parentResumeId,
       targetJobId: input.targetJobId,

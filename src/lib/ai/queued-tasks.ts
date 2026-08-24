@@ -92,66 +92,68 @@ function toGeneration<T>(row: GenerationRow): QueuedAiGeneration<T> {
   return { id: row.id, task: row.task, status: row.status };
 }
 
-function enqueueQueuedAiTask<T>(input: { task: QueuedAiTaskName; userId: string; resume?: ResumeDocument; jobDescription: string; userMessage?: string }): QueuedAiGeneration<T> {
+async function enqueueQueuedAiTask<T>(input: { task: QueuedAiTaskName; userId: string; resume?: ResumeDocument; jobDescription: string; userMessage?: string }): Promise<QueuedAiGeneration<T>> {
   const promptVersion = promptVersionFor(input.task);
   const inputHash = hashInput(input.task, input.resume, input.jobDescription, input.userMessage);
   const cacheCutoff = new Date(Date.now() - cacheLifetimeMs).toISOString();
-  const cached = db.prepare([
+  const cached = await db.get<GenerationRow>([
     "SELECT id, task, status, output_json, created_at FROM ai_generations",
     "WHERE user_id = ? AND task = ? AND prompt_version = ? AND input_hash = ?",
     "AND status IN ('complete', 'cached') AND created_at >= ? AND output_json IS NOT NULL",
     "ORDER BY created_at DESC LIMIT 1",
-  ].join(" ")).get(input.userId, input.task, promptVersion, inputHash, cacheCutoff) as GenerationRow | undefined;
+  ].join(" "), [input.userId, input.task, promptVersion, inputHash, cacheCutoff]);
   const generationId = randomToken(16);
   if (cached?.output_json) {
     try {
       const value = validateOutput(input.task, JSON.parse(cached.output_json), input.resume);
       const outputJson = JSON.stringify(value);
-      db.prepare([
+      await db.run([
         "INSERT INTO ai_generations (id, user_id, resume_id, task, prompt_version, input_hash, model, status, cached_from_id, output_json, input_tokens_estimate, output_tokens_estimate, created_at, completed_at)",
         "VALUES (?, ?, ?, ?, ?, ?, ?, 'cached', ?, ?, 0, ?, ?, ?)",
-      ].join(" ")).run(generationId, input.userId, input.resume?.id || null, input.task, promptVersion, inputHash, configuredGeminiModel(), cached.id, outputJson, tokenEstimate(outputJson), now(), now());
+      ].join(" "), [generationId, input.userId, input.resume?.id || null, input.task, promptVersion, inputHash, configuredGeminiModel(), cached.id, outputJson, tokenEstimate(outputJson), now(), now()]);
       return { id: generationId, task: input.task, status: "complete", value: value as T };
     } catch {
       // Older synchronous cache rows are untrusted until they meet today's response contract.
     }
   }
 
-  const pending = db.prepare([
+  const pending = await db.get<GenerationRow>([
     "SELECT id, task, status, output_json, created_at FROM ai_generations",
     "WHERE user_id = ? AND task = ? AND prompt_version = ? AND input_hash = ? AND status = 'pending'",
     "ORDER BY created_at DESC LIMIT 1",
-  ].join(" ")).get(input.userId, input.task, promptVersion, inputHash) as GenerationRow | undefined;
+  ].join(" "), [input.userId, input.task, promptVersion, inputHash]);
   if (pending) return toGeneration<T>(pending);
 
   const snapshot = input.resume ? redactResume(input.resume) : undefined;
   const timestamp = now();
-  db.prepare([
-    "INSERT INTO ai_generations (id, user_id, resume_id, task, prompt_version, input_hash, model, status, input_tokens_estimate, created_at)",
-    "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
-  ].join(" ")).run(generationId, input.userId, input.resume?.id || null, input.task, promptVersion, inputHash, configuredGeminiModel(), tokenEstimate(JSON.stringify({ resume: snapshot, jobDescription: input.jobDescription })), timestamp);
-  enqueueTask({
-    kind: "ai_generation",
-    payload: { queuedTask: input.task, generationId, userId: input.userId, resume: snapshot, jobDescription: input.jobDescription, userMessage: input.userMessage } satisfies QueuedAiTaskPayload,
-    dedupeKey: "ai-generation:" + generationId,
+  await db.transaction(async (transaction) => {
+    await transaction.run([
+      "INSERT INTO ai_generations (id, user_id, resume_id, task, prompt_version, input_hash, model, status, input_tokens_estimate, created_at)",
+      "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+    ].join(" "), [generationId, input.userId, input.resume?.id || null, input.task, promptVersion, inputHash, configuredGeminiModel(), tokenEstimate(JSON.stringify({ resume: snapshot, jobDescription: input.jobDescription })), timestamp]);
+    await enqueueTask({
+      kind: "ai_generation",
+      payload: { queuedTask: input.task, generationId, userId: input.userId, resume: snapshot, jobDescription: input.jobDescription, userMessage: input.userMessage } satisfies QueuedAiTaskPayload,
+      dedupeKey: "ai-generation:" + generationId,
+    }, transaction);
+    await recordAuditEvent({ action: "ai." + input.task + ".queued", resourceType: "ai_generation", resourceId: generationId, userId: input.userId, metadata: { promptVersion, model: configuredGeminiModel() } }, transaction);
   });
-  recordAuditEvent({ action: "ai." + input.task + ".queued", resourceType: "ai_generation", resourceId: generationId, userId: input.userId, metadata: { promptVersion, model: configuredGeminiModel() } });
   return { id: generationId, task: input.task, status: "pending" };
 }
 
-export function enqueueInterviewPrepGeneration(input: { userId: string; resume: ResumeDocument; jobDescription: string }) {
+export async function enqueueInterviewPrepGeneration(input: { userId: string; resume: ResumeDocument; jobDescription: string }) {
   return enqueueQueuedAiTask<InterviewPrep>({ task: "interview_prep", ...input });
 }
 
-export function enqueueCareerStrategyGeneration(input: { userId: string; resume: ResumeDocument; jobDescription: string }) {
+export async function enqueueCareerStrategyGeneration(input: { userId: string; resume: ResumeDocument; jobDescription: string }) {
   return enqueueQueuedAiTask<CareerStrategy>({ task: "career_strategy", ...input });
 }
 
-export function enqueueResumeAssistantGeneration(input: { userId: string; resume: ResumeDocument; jobDescription: string; userMessage: string }) {
+export async function enqueueResumeAssistantGeneration(input: { userId: string; resume: ResumeDocument; jobDescription: string; userMessage: string }) {
   return enqueueQueuedAiTask<ResumeAssistantProposal>({ task: "resume_assistant", ...input });
 }
 
-export function enqueueJobFeedbackGeneration(input: { userId: string; jobDescription: string }) {
+export async function enqueueJobFeedbackGeneration(input: { userId: string; jobDescription: string }) {
   return enqueueQueuedAiTask<JobDescriptionFeedback>({ task: "job_feedback", ...input });
 }
 
@@ -165,8 +167,7 @@ function asPayload(payload: Record<string, unknown>): QueuedAiTaskPayload | null
 export async function runQueuedAiTask(payload: Record<string, unknown>) {
   const task = asPayload(payload);
   if (!task) throw new Error("Queued AI task has an invalid payload.");
-  const generation = db.prepare("SELECT status FROM ai_generations WHERE id = ? AND user_id = ? AND task = ? LIMIT 1")
-    .get(task.generationId, task.userId, task.queuedTask) as { status: GenerationRow["status"] } | undefined;
+  const generation = await db.get<{ status: GenerationRow["status"] }>("SELECT status FROM ai_generations WHERE id = ? AND user_id = ? AND task = ? LIMIT 1", [task.generationId, task.userId, task.queuedTask]);
   if (!generation) throw new Error("AI generation no longer exists.");
   if (generation.status === "complete" || generation.status === "cached") return;
   const raw = task.queuedTask === "resume_assistant"
@@ -178,35 +179,34 @@ export async function runQueuedAiTask(payload: Record<string, unknown>) {
       : await generateJobFeedbackWithGemini(task.jobDescription);
   const value = validateOutput(task.queuedTask, raw, task.resume);
   const outputJson = JSON.stringify(value);
-  db.prepare([
+  await db.run([
     "UPDATE ai_generations SET status = 'complete', output_json = ?, output_tokens_estimate = ?, completed_at = ?",
     "WHERE id = ? AND user_id = ?",
-  ].join(" ")).run(outputJson, tokenEstimate(outputJson), now(), task.generationId, task.userId);
-  recordAuditEvent({ action: "ai." + task.queuedTask + ".completed", resourceType: "ai_generation", resourceId: task.generationId, userId: task.userId, metadata: { promptVersion: promptVersionFor(task.queuedTask), model: configuredGeminiModel() } });
+  ].join(" "), [outputJson, tokenEstimate(outputJson), now(), task.generationId, task.userId]);
+  await recordAuditEvent({ action: "ai." + task.queuedTask + ".completed", resourceType: "ai_generation", resourceId: task.generationId, userId: task.userId, metadata: { promptVersion: promptVersionFor(task.queuedTask), model: configuredGeminiModel() } });
 }
 
-export function recordQueuedAiTaskFailure(payload: Record<string, unknown>, attempts: number) {
+export async function recordQueuedAiTaskFailure(payload: Record<string, unknown>, attempts: number) {
   const task = asPayload(payload);
   if (!task || attempts < 5) return;
-  db.prepare("UPDATE ai_generations SET status = 'failed', completed_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'")
-    .run(now(), task.generationId, task.userId);
-  recordAuditEvent({ action: "ai." + task.queuedTask + ".failed", resourceType: "ai_generation", resourceId: task.generationId, userId: task.userId, metadata: { promptVersion: promptVersionFor(task.queuedTask), attempts } });
+  await db.run("UPDATE ai_generations SET status = 'failed', completed_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'", [now(), task.generationId, task.userId]);
+  await recordAuditEvent({ action: "ai." + task.queuedTask + ".failed", resourceType: "ai_generation", resourceId: task.generationId, userId: task.userId, metadata: { promptVersion: promptVersionFor(task.queuedTask), attempts } });
 }
 
 export function isQueuedAiTaskPayload(payload: Record<string, unknown>) {
   return payload.queuedTask === "career_strategy" || payload.queuedTask === "interview_prep" || payload.queuedTask === "job_feedback" || payload.queuedTask === "resume_assistant";
 }
 
-export function getQueuedAiGeneration<T>(userId: string, generationId: string, expectedTask: QueuedAiTaskName): QueuedAiGeneration<T> | null {
-  const row = db.prepare([
+export async function getQueuedAiGeneration<T>(userId: string, generationId: string, expectedTask: QueuedAiTaskName): Promise<QueuedAiGeneration<T> | null> {
+  const row = await db.get<GenerationRow>([
     "SELECT id, task, status, output_json, created_at FROM ai_generations",
     "WHERE id = ? AND user_id = ? AND task = ? LIMIT 1",
-  ].join(" ")).get(generationId, userId, expectedTask) as GenerationRow | undefined;
+  ].join(" "), [generationId, userId, expectedTask]);
   if (!row) return null;
   if (row.status === "pending") {
-    const background = db.prepare("SELECT status FROM background_tasks WHERE dedupe_key = ? LIMIT 1").get("ai-generation:" + generationId) as { status: string } | undefined;
+    const background = await db.get<{ status: string }>("SELECT status FROM background_tasks WHERE dedupe_key = ? LIMIT 1", ["ai-generation:" + generationId]);
     if (background?.status === "failed") {
-      db.prepare("UPDATE ai_generations SET status = 'failed', completed_at = ? WHERE id = ? AND status = 'pending'").run(now(), generationId);
+      await db.run("UPDATE ai_generations SET status = 'failed', completed_at = ? WHERE id = ? AND status = 'pending'", [now(), generationId]);
       return { id: generationId, task: expectedTask, status: "failed" };
     }
   }

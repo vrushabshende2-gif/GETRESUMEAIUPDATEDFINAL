@@ -10,13 +10,13 @@ export async function POST(request: Request) {
   const user = await currentSession();
   if (!user) return Response.json({ error: "Sign in to create a career strategy." }, { status: 401 });
   if (user.role !== "candidate") return Response.json({ error: "Career strategy is available to candidate accounts." }, { status: 403 });
-  if (!consumeRateLimit("career-strategy:" + user.id, 4, 5 * 60_000)) return Response.json({ error: "Too many AI requests. Try again in a few minutes." }, { status: 429 });
+  if (!(await consumeRateLimit("career-strategy:" + user.id, 4, 5 * 60_000))) return Response.json({ error: "Too many AI requests. Try again in a few minutes." }, { status: 429 });
   try {
     const input = await request.json() as { resumeId?: unknown; jobDescription?: unknown };
     if (typeof input.resumeId !== "string" || !isValidJobDescription(input.jobDescription)) {
       return Response.json({ error: `Provide a saved resume. ${jobDescriptionRequirement}` }, { status: 400 });
     }
-    const generation = enqueueCareerStrategyGeneration({ userId: user.id, resume: getResumeForUser(user, input.resumeId), jobDescription: input.jobDescription.trim() });
+    const generation = await enqueueCareerStrategyGeneration({ userId: user.id, resume: await getResumeForUser(user, input.resumeId), jobDescription: input.jobDescription.trim() });
     if (generation.status === "complete" && generation.value) {
       return Response.json({ strategy: generation.value, generation: { traceId: generation.id, cached: true } });
     }

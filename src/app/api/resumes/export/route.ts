@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   try {
     const input = await request.json() as { resume?: unknown };
     if (!isResumeDocument(input.resume)) return Response.json({ error: "The resume format is not valid." }, { status: 400 });
-    const saved = saveResume(user, input.resume.id, input.resume, "Exported PDF");
+    const saved = await saveResume(user, input.resume.id, input.resume, "Exported PDF");
     const pdf = await createResumePdf(saved.resume);
     return new Response(pdf.buffer as ArrayBuffer, {
       headers: {

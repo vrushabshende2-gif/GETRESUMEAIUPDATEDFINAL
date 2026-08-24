@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   const client = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "anonymous";
-  if (!consumeRateLimit("register:" + client, 4, 60_000)) return Response.json({ error: "Too many attempts. Please wait a minute." }, { status: 429 });
+  if (!(await consumeRateLimit("register:" + client, 4, 60_000))) return Response.json({ error: "Too many attempts. Please wait a minute." }, { status: 429 });
   if (process.env.NODE_ENV !== "development" && !isEmailConfigured()) {
     return Response.json({ error: "Email verification is temporarily unavailable. Please try again later." }, { status: 503 });
   }

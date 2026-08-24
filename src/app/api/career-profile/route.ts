@@ -21,7 +21,8 @@ function isCareerProfile(value: unknown): value is CareerProfile {
 export async function GET() {
   const user = await currentSession();
   if (!user) return Response.json({ error: "Sign in to view your career profile." }, { status: 401 });
-  return Response.json({ profile: getCareerProfile(user), snapshots: listCareerProfileSnapshots(user) }, { headers: { "Cache-Control": "private, no-store" } });
+  const [profile, snapshots] = await Promise.all([getCareerProfile(user), listCareerProfileSnapshots(user)]);
+  return Response.json({ profile, snapshots }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function PUT(request: Request) {
@@ -30,7 +31,7 @@ export async function PUT(request: Request) {
   try {
     const input = await request.json() as { profile?: unknown };
     if (!isCareerProfile(input.profile)) return Response.json({ error: "The career profile format is not valid." }, { status: 400 });
-    return Response.json(saveCareerProfile(user, input.profile));
+    return Response.json(await saveCareerProfile(user, input.profile));
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not save your career profile." }, { status: 400 });
   }

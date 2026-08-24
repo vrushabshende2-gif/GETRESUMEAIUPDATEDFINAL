@@ -42,11 +42,11 @@ describe("durable resume generation jobs", () => {
     database.db.prepare("INSERT INTO users (id, email, full_name, password_hash, role, email_verified_at, created_at) VALUES (?, ?, ?, ?, 'candidate', ?, ?)")
       .run("candidate-ai", "candidate@example.com", "Candidate Example", "hash", timestamp, timestamp);
     const user = { id: "candidate-ai", email: "candidate@example.com", fullName: "Candidate Example", role: "candidate" as const, isDiscoverable: true };
-    const master = resumes.getMasterResume(user);
+    const master = await resumes.getMasterResume(user);
     const jobDescription = Array.from({ length: 20 }, (_, index) => "Requirement line " + String(index + 1) + " with enough context for validation.").join("\n");
 
-    const first = jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: { ...master, phone: "+91 9876543210", location: "Pune, India" }, jobDescription });
-    const second = jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: { ...master, phone: "+91 9876543210", location: "Pune, India" }, jobDescription });
+    const first = await jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: { ...master, phone: "+91 9876543210", location: "Pune, India" }, jobDescription });
+    const second = await jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: { ...master, phone: "+91 9876543210", location: "Pune, India" }, jobDescription });
 
     expect(first).toMatchObject({ status: "pending" });
     expect(second).toEqual(first);
@@ -62,13 +62,13 @@ describe("durable resume generation jobs", () => {
     database.db.prepare("INSERT INTO users (id, email, full_name, password_hash, role, email_verified_at, created_at) VALUES (?, ?, ?, ?, 'candidate', ?, ?)")
       .run("candidate-cache", "cache@example.com", "Cache Candidate", "hash", timestamp, timestamp);
     const user = { id: "candidate-cache", email: "cache@example.com", fullName: "Cache Candidate", role: "candidate" as const, isDiscoverable: true };
-    const master = resumes.getMasterResume(user);
+    const master = await resumes.getMasterResume(user);
     const jobDescription = Array.from({ length: 20 }, (_, index) => "Requirement line " + String(index + 1) + " with enough context for validation.").join("\n");
-    const first = jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: master, jobDescription });
+    const first = await jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: master, jobDescription });
     database.db.prepare("UPDATE ai_generations SET status = 'complete', output_json = ?, completed_at = ? WHERE id = ?")
       .run(JSON.stringify({ summary: "not a valid draft", bullets: [] }), timestamp, first.id);
 
-    const retry = jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: master, jobDescription });
+    const retry = await jobs.enqueueResumeDraftGeneration({ userId: user.id, resume: master, jobDescription });
 
     expect(retry).toMatchObject({ status: "pending" });
     expect(retry.id).not.toBe(first.id);
@@ -80,12 +80,12 @@ describe("durable resume generation jobs", () => {
     database.db.prepare("INSERT INTO users (id, email, full_name, password_hash, role, email_verified_at, created_at) VALUES (?, ?, ?, ?, 'candidate', ?, ?)")
       .run("candidate-queued", "queued@example.com", "Queued Candidate", "hash", timestamp, timestamp);
     const user = { id: "candidate-queued", email: "queued@example.com", fullName: "Queued Candidate", role: "candidate" as const, isDiscoverable: true };
-    const master = resumes.getMasterResume(user);
+    const master = await resumes.getMasterResume(user);
     const jobDescription = Array.from({ length: 20 }, (_, index) => "Requirement line " + String(index + 1) + " with enough context for validation.").join("\n");
 
-    const interview = queued.enqueueInterviewPrepGeneration({ userId: user.id, resume: { ...master, phone: "+91 9999999999" }, jobDescription });
-    const assistant = queued.enqueueResumeAssistantGeneration({ userId: user.id, resume: master, jobDescription, userMessage: "Make the profile more specific using only confirmed evidence." });
-    const feedback = queued.enqueueJobFeedbackGeneration({ userId: user.id, jobDescription });
+    const interview = await queued.enqueueInterviewPrepGeneration({ userId: user.id, resume: { ...master, phone: "+91 9999999999" }, jobDescription });
+    const assistant = await queued.enqueueResumeAssistantGeneration({ userId: user.id, resume: master, jobDescription, userMessage: "Make the profile more specific using only confirmed evidence." });
+    const feedback = await queued.enqueueJobFeedbackGeneration({ userId: user.id, jobDescription });
 
     expect(interview).toMatchObject({ task: "interview_prep", status: "pending" });
     expect(assistant).toMatchObject({ task: "resume_assistant", status: "pending" });
@@ -110,10 +110,10 @@ describe("durable resume generation jobs", () => {
     }), { status: 200 })) as typeof fetch;
     const jobDescription = Array.from({ length: 20 }, (_, index) => "Requirement line " + String(index + 1) + " with enough context for validation.").join("\n");
 
-    const generation = queued.enqueueJobFeedbackGeneration({ userId: "recruiter-queued", jobDescription });
+    const generation = await queued.enqueueJobFeedbackGeneration({ userId: "recruiter-queued", jobDescription });
 
     await expect(worker.runPendingTasks()).resolves.toEqual({ completed: 1, failed: 0 });
-    expect(queued.getQueuedAiGeneration("recruiter-queued", generation.id, "job_feedback")).toMatchObject({
+    await expect(queued.getQueuedAiGeneration("recruiter-queued", generation.id, "job_feedback")).resolves.toMatchObject({
       status: "complete",
       value: expect.objectContaining({ strengths: [expect.stringContaining("customer")] }),
     });

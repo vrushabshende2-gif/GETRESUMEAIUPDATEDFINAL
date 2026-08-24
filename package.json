@@ -10,14 +10,18 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "preflight:deploy": "node scripts/preflight-deploy.mjs",
-    "backup:db": "node scripts/backup-sqlite.mjs"
+    "backup:db": "node scripts/backup-sqlite.mjs",
+    "db:migrate:postgres": "node scripts/migrate-postgres.mjs",
+    "db:import:sqlite": "node scripts/import-sqlite-to-postgres.mjs"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.1.0",
     "better-sqlite3": "^13.0.3",
     "next": "16.3.1",
     "pdf-lib": "^1.17.1",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -25,6 +29,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/ws": "^8.18.1",
     "eslint": "^9",
     "eslint-config-next": "16.3.1",
     "tailwindcss": "^4",

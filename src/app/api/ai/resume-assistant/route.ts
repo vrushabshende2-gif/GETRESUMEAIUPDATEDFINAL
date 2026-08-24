@@ -13,15 +13,15 @@ export async function POST(request: Request) {
   const user = await currentSession();
   if (!user) return Response.json({ error: "Sign in to use the resume assistant." }, { status: 401 });
   if (user.role !== "candidate") return Response.json({ error: "The resume assistant is available to candidate accounts." }, { status: 403 });
-  if (!consumeRateLimit("resume-assistant:" + user.id + ":" + clientKey(request), 5, 60_000)) return Response.json({ error: "Too many assistant requests. Try again in a minute." }, { status: 429 });
+  if (!(await consumeRateLimit("resume-assistant:" + user.id + ":" + clientKey(request), 5, 60_000))) return Response.json({ error: "Too many assistant requests. Try again in a minute." }, { status: 429 });
   try {
     const input = await request.json() as { resumeId?: unknown; jobDescription?: unknown; message?: unknown };
     if (typeof input.resumeId !== "string" || !input.resumeId || typeof input.message !== "string" || input.message.trim().length < 3 || input.message.length > 1600) {
       return Response.json({ error: "Ask a clear resume question between 3 and 1,600 characters." }, { status: 400 });
     }
     if (typeof input.jobDescription !== "string" || input.jobDescription.length > 20_000) return Response.json({ error: "The target job description is too long." }, { status: 400 });
-    const sourceResume = getResumeForUser(user, input.resumeId);
-    const generation = enqueueResumeAssistantGeneration({ userId: user.id, resume: sourceResume, jobDescription: input.jobDescription.trim(), userMessage: input.message.trim() });
+    const sourceResume = await getResumeForUser(user, input.resumeId);
+    const generation = await enqueueResumeAssistantGeneration({ userId: user.id, resume: sourceResume, jobDescription: input.jobDescription.trim(), userMessage: input.message.trim() });
     if (generation.status === "complete" && generation.value) {
       return Response.json({ assistant: { message: generation.value.message, changes: generation.value.changes }, generation: { traceId: generation.id, cached: true } });
     }

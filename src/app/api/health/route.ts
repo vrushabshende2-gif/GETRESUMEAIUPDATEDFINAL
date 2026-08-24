@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export async function GET() {
   let database = "healthy";
   try {
-    db.prepare("SELECT 1 AS healthy").get();
+    await db.get("SELECT 1 AS healthy");
   } catch {
     database = "unavailable";
   }
@@ -15,6 +15,7 @@ export async function GET() {
     status: healthy ? "healthy" : "degraded",
     services: {
       database,
+      databaseDriver: db.dialect,
       ai: Boolean(process.env.GEMINI_API_KEY) ? "configured" : "not-configured",
       email: isEmailConfigured() ? "configured" : "not-configured",
       taskRunner: process.env.TASK_RUNNER_SECRET ? "configured" : "not-configured",

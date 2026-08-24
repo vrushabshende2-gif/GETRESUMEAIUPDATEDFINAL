@@ -41,12 +41,12 @@ describe("ATS score history", () => {
     database.db.prepare("INSERT INTO resumes (id, owner_id, name, content_json, is_master, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)")
       .run(resume.id, user.id, "Master resume", JSON.stringify(resume), timestamp, timestamp);
 
-    const first = history.recordAtsScore(user, resume, sampleJobDescription);
-    const same = history.recordAtsScore(user, resume, sampleJobDescription);
-    const changed = history.recordAtsScore(user, { ...resume, summary: resume.summary + " Additional verified context." }, sampleJobDescription);
+    const first = await history.recordAtsScore(user, resume, sampleJobDescription);
+    const same = await history.recordAtsScore(user, resume, sampleJobDescription);
+    const changed = await history.recordAtsScore(user, { ...resume, summary: resume.summary + " Additional verified context." }, sampleJobDescription);
 
     expect(same.id).toBe(first.id);
     expect(changed.id).not.toBe(first.id);
-    expect(history.listAtsScoreHistory(user, resume.id)).toHaveLength(2);
+    await expect(history.listAtsScoreHistory(user, resume.id)).resolves.toHaveLength(2);
   });
 });

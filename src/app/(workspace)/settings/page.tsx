@@ -9,5 +9,6 @@ export const metadata: Metadata = { title: "Settings and privacy" };
 export default async function SettingsPage() {
   const user = await currentSession();
   if (!user) return null;
-  return <SettingsPanel user={user} initialCareerProfile={getCareerProfile(user)} initialCareerSnapshots={listCareerProfileSnapshots(user)} />;
+  const [initialCareerProfile, initialCareerSnapshots] = await Promise.all([getCareerProfile(user), listCareerProfileSnapshots(user)]);
+  return <SettingsPanel user={user} initialCareerProfile={initialCareerProfile} initialCareerSnapshots={initialCareerSnapshots} />;
 }

@@ -10,5 +10,6 @@ export const metadata: Metadata = { title: "Platform controls" };
 export default async function AdminManagementPage() {
   const user = await currentSession();
   if (user?.role !== "admin") return <RoleGuard area="platform controls" requiredRole="admin" />;
-  return <AdminManagement initialUsers={listAdminUsers(user)} initialOrganizations={listAdminOrganizations(user)} initialSettings={getPlatformSettings(user)} />;
+  const [initialUsers, initialOrganizations, initialSettings] = await Promise.all([listAdminUsers(user), listAdminOrganizations(user), getPlatformSettings(user)]);
+  return <AdminManagement initialUsers={initialUsers} initialOrganizations={initialOrganizations} initialSettings={initialSettings} />;
 }

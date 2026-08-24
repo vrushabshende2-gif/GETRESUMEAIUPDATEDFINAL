@@ -75,18 +75,16 @@ function shortWeekLabel(date: Date) {
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(date);
 }
 
-function getMarketSignals() {
+async function getMarketSignals() {
   const currentWeek = startOfWeek(new Date());
   const firstWeek = new Date(currentWeek);
   firstWeek.setDate(firstWeek.getDate() - 5 * 7);
   const since = firstWeek.toISOString();
-  const jobs = db
-    .prepare(
+  const jobs = await db.all<{ title: string; description: string; created_at: string }>(
       `SELECT title, description, created_at
        FROM jobs
-       WHERE status = 'published' AND created_at >= ?`,
-    )
-    .all(since) as Array<{ title: string; description: string; created_at: string }>;
+       WHERE status = 'published' AND created_at >= ?`, [since],
+    );
 
   const weeklyOpenings = Array.from({ length: 6 }, (_, index) => {
     const week = new Date(firstWeek);
@@ -115,29 +113,20 @@ function getMarketSignals() {
   return { jobCount: jobs.length, weeklyOpenings, skills };
 }
 
-export function getCandidateDashboard(user: SessionUser): CandidateDashboardData {
+export async function getCandidateDashboard(user: SessionUser): Promise<CandidateDashboardData> {
   // Ensures an existing account receives the clean starter migration before listing work.
-  getResumeWorkspace(user);
+  await getResumeWorkspace(user);
 
-  const resumeRows = db
-    .prepare(
+  const resumeRows = await db.all<ResumeRow>(
       `SELECT id, name, is_master, content_json, target_job_id, updated_at
        FROM resumes
        WHERE owner_id = ?
-       ORDER BY is_master DESC, updated_at DESC`,
-    )
-    .all(user.id) as ResumeRow[];
+       ORDER BY is_master DESC, updated_at DESC`, [user.id],
+    );
 
-  const latestScore = db.prepare(
-    `SELECT overall_score
-     FROM ats_score_history
-     WHERE user_id = ? AND resume_id = ?
-     ORDER BY created_at DESC
-     LIMIT 1`);
-
-  const resumes = resumeRows.map((row) => {
+  const resumes = await Promise.all(resumeRows.map(async (row) => {
     const document = parseResume(row.content_json);
-    const score = latestScore.get(user.id, row.id) as { overall_score: number } | undefined;
+    const score = await db.get<{ overall_score: number }>(`SELECT overall_score FROM ats_score_history WHERE user_id = ? AND resume_id = ? ORDER BY created_at DESC LIMIT 1`, [user.id, row.id]);
     return {
       id: row.id,
       name: row.name,
@@ -147,9 +136,9 @@ export function getCandidateDashboard(user: SessionUser): CandidateDashboardData
       latestAtsScore: score?.overall_score ?? null,
       targetLabel: row.target_job_id ? "Tailored application resume" : "Master resume",
     };
-  });
+  }));
 
-  return { resumes, market: getMarketSignals() };
+  return { resumes, market: await getMarketSignals() };
 }
 
 export const candidateDashboardInternals = {

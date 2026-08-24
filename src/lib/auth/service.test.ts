@@ -38,7 +38,7 @@ describe("password reset", () => {
     database.db.prepare("INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
       .run("session-1", "candidate-1", "token-hash", new Date(Date.now() + 60_000).toISOString(), timestamp);
 
-    const challenge = service.requestPasswordReset("candidate@example.com");
+    const challenge = await service.requestPasswordReset("candidate@example.com");
     expect(challenge?.code).toMatch(/^\d{6}$/);
     await service.resetPassword("candidate@example.com", challenge!.code, "a new password that is long enough");
 
@@ -54,8 +54,8 @@ describe("password reset", () => {
     const timestamp = new Date().toISOString();
     database.db.prepare("INSERT INTO users (id, email, full_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'candidate', ?)")
       .run("candidate-2", "unverified@example.com", "Candidate Two", await security.hashPassword("a long password for an unverified user"), timestamp);
-    expect(service.requestPasswordReset("unverified@example.com")).toBeNull();
-    expect(service.requestPasswordReset("unknown@example.com")).toBeNull();
+    await expect(service.requestPasswordReset("unverified@example.com")).resolves.toBeNull();
+    await expect(service.requestPasswordReset("unknown@example.com")).resolves.toBeNull();
   });
 });
 
@@ -68,12 +68,12 @@ describe("verified contact profile", () => {
     await database.db.prepare("INSERT INTO users (id, email, full_name, password_hash, role, email_verified_at, created_at) VALUES (?, ?, ?, ?, 'candidate', ?, ?)")
       .run("candidate-contact", "person@example.com", "Person Example", await security.hashPassword("a long test password for the profile"), timestamp, timestamp);
     const user = { id: "candidate-contact", email: "person@example.com", fullName: "Person Example", role: "candidate" as const, isDiscoverable: true };
-    const initial = resumes.getResumeWorkspace(user);
-    const saved = resumes.saveProfileContact(user, { phoneCountryCode: "+91", phoneNationalNumber: "9876543210", address: "Bengaluru, Karnataka, India", linkedin: "https://linkedin.com/in/person-example", github: "https://github.com/person-example", website: "https://person.example" });
+    const initial = await resumes.getResumeWorkspace(user);
+    const saved = await resumes.saveProfileContact(user, { phoneCountryCode: "+91", phoneNationalNumber: "9876543210", address: "Bengaluru, Karnataka, India", linkedin: "https://linkedin.com/in/person-example", github: "https://github.com/person-example", website: "https://person.example" });
     expect(saved.synchronizedResumes).toBe(1);
-    const master = resumes.getMasterResume(user);
+    const master = await resumes.getMasterResume(user);
     expect(master).toMatchObject({ name: "Person Example", email: "person@example.com", phone: "+91 9876543210", location: "Bengaluru, Karnataka, India", github: "https://github.com/person-example" });
-    const branch = resumes.createResumeBranch(user, { parentResumeId: initial.activeResume.id, name: "Tailored role" });
+    const branch = await resumes.createResumeBranch(user, { parentResumeId: initial.activeResume.id, name: "Tailored role" });
     expect(branch.resume).toMatchObject({ name: "Person Example", email: "person@example.com", phone: "+91 9876543210" });
   });
 
@@ -85,9 +85,9 @@ describe("verified contact profile", () => {
     await database.db.prepare("INSERT INTO users (id, email, full_name, password_hash, role, email_verified_at, created_at) VALUES (?, ?, ?, ?, 'candidate', ?, ?)")
       .run("candidate-sync", "sync@example.com", "Sync Candidate", await security.hashPassword("a long test password for branch sync"), timestamp, timestamp);
     const user = { id: "candidate-sync", email: "sync@example.com", fullName: "Sync Candidate", role: "candidate" as const, isDiscoverable: true };
-    const master = resumes.getMasterResume(user);
-    const branch = resumes.createResumeBranch(user, { parentResumeId: master.id, name: "Target role version" });
-    resumes.saveResume(user, branch.resume.id, {
+    const master = await resumes.getMasterResume(user);
+    const branch = await resumes.createResumeBranch(user, { parentResumeId: master.id, name: "Target role version" });
+    await resumes.saveResume(user, branch.resume.id, {
       ...branch.resume,
       title: "Targeted Product Leader",
       summary: "Target-specific positioning that should stay on the tailored branch.",
@@ -98,15 +98,15 @@ describe("verified contact profile", () => {
       certifications: [],
     }, "Completed tailored career facts");
 
-    expect(resumes.syncResumeCoreFactsToMaster(user, branch.resume.id)).toMatchObject({ masterResumeId: master.id, sourceResumeId: branch.resume.id });
-    expect(resumes.getMasterResume(user)).toMatchObject({
+    await expect(resumes.syncResumeCoreFactsToMaster(user, branch.resume.id)).resolves.toMatchObject({ masterResumeId: master.id, sourceResumeId: branch.resume.id });
+    await expect(resumes.getMasterResume(user)).resolves.toMatchObject({
       title: "Your professional title",
       summary: "",
       skills: ["SQL", "Product strategy"],
       experience: [expect.objectContaining({ company: "Acme" })],
       education: [{ school: "Example University", degree: "B.Tech", dates: "2018 — 2022" }],
     });
-    expect(resumes.listCareerProfileSnapshots(user)).toEqual([expect.objectContaining({
+    await expect(resumes.listCareerProfileSnapshots(user)).resolves.toEqual([expect.objectContaining({
       source: "resume",
       strengths: ["SQL", "Product strategy"],
       roles: expect.arrayContaining(["Product Manager"]),

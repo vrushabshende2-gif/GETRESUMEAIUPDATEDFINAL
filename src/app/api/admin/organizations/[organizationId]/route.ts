@@ -10,7 +10,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ organ
     const input = await request.json() as { name?: unknown };
     if (typeof input.name !== "string") return Response.json({ error: "Provide an organization name." }, { status: 400 });
     const { organizationId } = await context.params;
-    return Response.json({ organization: renameOrganization(user, organizationId, input.name) });
+    return Response.json({ organization: await renameOrganization(user, organizationId, input.name) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "We could not update that organization.";
     return Response.json({ error: message }, { status: message.includes("administrator") ? 403 : 400 });

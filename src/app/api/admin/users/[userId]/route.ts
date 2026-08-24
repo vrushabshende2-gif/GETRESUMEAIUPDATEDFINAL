@@ -10,7 +10,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ userI
     const input = await request.json() as { role?: unknown };
     if (input.role !== "candidate" && input.role !== "recruiter" && input.role !== "admin") return Response.json({ error: "Choose a valid account role." }, { status: 400 });
     const { userId } = await context.params;
-    return Response.json({ user: updateAdminUserRole(user, userId, input.role as ManagedRole) });
+    return Response.json({ user: await updateAdminUserRole(user, userId, input.role as ManagedRole) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "We could not update that account.";
     return Response.json({ error: message }, { status: message.includes("administrator") ? 403 : 400 });

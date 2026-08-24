@@ -8,5 +8,5 @@ export const metadata: Metadata = { title: "Skill signals" };
 
 export default async function AssessmentsPage() {
   const user = await currentSession();
-  return <AssessmentHub initialAttempts={user ? assessmentAttemptsFor(user) : []} />;
+  return <AssessmentHub initialAttempts={user ? await assessmentAttemptsFor(user) : []} />;
 }

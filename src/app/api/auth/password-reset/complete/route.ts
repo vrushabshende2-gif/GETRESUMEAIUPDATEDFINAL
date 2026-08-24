@@ -8,7 +8,7 @@ export async function POST(request: Request) {
   if (typeof input.email !== "string" || typeof input.code !== "string" || typeof input.password !== "string") {
     return Response.json({ error: "Enter your email, reset code, and a new password." }, { status: 400 });
   }
-  if (!consumeRateLimit("password-reset-complete:" + input.email.trim().toLowerCase(), 6, 15 * 60_000)) {
+  if (!(await consumeRateLimit("password-reset-complete:" + input.email.trim().toLowerCase(), 6, 15 * 60_000))) {
     return Response.json({ error: "Too many attempts. Request a new reset code and try again later." }, { status: 429 });
   }
   try {

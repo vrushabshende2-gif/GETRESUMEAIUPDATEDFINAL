@@ -19,7 +19,7 @@ export async function POST(request: Request) {
   const user = await currentSession();
   if (!user) return Response.json({ error: "Sign in to receive interview-practice feedback." }, { status: 401 });
   if (user.role !== "candidate") return Response.json({ error: "Interview-practice feedback is available to candidate accounts." }, { status: 403 });
-  if (!consumeRateLimit("interview-feedback:" + user.id, 6, 5 * 60_000)) {
+  if (!(await consumeRateLimit("interview-feedback:" + user.id, 6, 5 * 60_000))) {
     return Response.json({ error: "Too many feedback requests. Try again in a few minutes." }, { status: 429 });
   }
   try {
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     }
     const generated = await generateInterviewAnswerFeedback({
       userId: user.id,
-      resume: getResumeForUser(user, input.resumeId),
+      resume: await getResumeForUser(user, input.resumeId),
       jobDescription: input.jobDescription.trim(),
       question: input.question.trim(),
       answer: input.answer.trim(),

@@ -18,7 +18,7 @@ function isProfileContact(value: unknown): value is ProfileContact {
 export async function GET() {
   const user = await currentSession();
   if (!user) return Response.json({ error: "Sign in to view your contact profile." }, { status: 401 });
-  return Response.json({ contact: getProfileContact(user) }, { headers: { "Cache-Control": "private, no-store" } });
+  return Response.json({ contact: await getProfileContact(user) }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function PUT(request: Request) {
@@ -27,7 +27,7 @@ export async function PUT(request: Request) {
   try {
     const input = await request.json() as { contact?: unknown };
     if (!isProfileContact(input.contact)) return Response.json({ error: "The contact details are not valid." }, { status: 400 });
-    return Response.json(saveProfileContact(user, input.contact));
+    return Response.json(await saveProfileContact(user, input.contact));
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not update your contact profile." }, { status: 400 });
   }

@@ -16,7 +16,7 @@ export async function PATCH(request: Request, { params }: Context) {
     if (typeof input.status !== "string" || !allowedStatuses.has(input.status as ApplicationStatus)) {
       return Response.json({ error: "Choose a valid pipeline status." }, { status: 400 });
     }
-    return Response.json({ application: updateApplicationStatus(user, applicationId, input.status as ApplicationStatus) });
+    return Response.json({ application: await updateApplicationStatus(user, applicationId, input.status as ApplicationStatus) });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not update that application." }, { status: 400 });
   }

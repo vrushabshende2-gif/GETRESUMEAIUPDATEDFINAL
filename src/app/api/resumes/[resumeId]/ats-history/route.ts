@@ -13,8 +13,8 @@ export async function GET(_: Request, { params }: Context) {
   if (!user) return Response.json({ error: "Sign in to view ATS history." }, { status: 401 });
   const { resumeId } = await params;
   try {
-    getResumeForUser(user, resumeId);
-    return Response.json({ entries: listAtsScoreHistory(user, resumeId) }, { headers: { "Cache-Control": "private, no-store" } });
+    await getResumeForUser(user, resumeId);
+    return Response.json({ entries: await listAtsScoreHistory(user, resumeId) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "ATS history is unavailable." }, { status: 404 });
   }
@@ -29,7 +29,7 @@ export async function POST(request: Request, { params }: Context) {
     if (!isValidJobDescription(input.jobDescription)) {
       return Response.json({ error: jobDescriptionRequirement }, { status: 400 });
     }
-    return Response.json({ entry: recordAtsScore(user, getResumeForUser(user, resumeId), input.jobDescription.trim()) });
+    return Response.json({ entry: await recordAtsScore(user, await getResumeForUser(user, resumeId), input.jobDescription.trim()) });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not save ATS history." }, { status: 400 });
   }

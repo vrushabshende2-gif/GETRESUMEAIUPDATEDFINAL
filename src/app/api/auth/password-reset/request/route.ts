@@ -11,10 +11,10 @@ function clientKey(request: Request) {
 export async function POST(request: Request) {
   const input = await request.json().catch(() => ({})) as { email?: unknown };
   if (typeof input.email !== "string") return Response.json({ error: "Enter your email address." }, { status: 400 });
-  if (!consumeRateLimit("password-reset:" + clientKey(request) + ":" + input.email.trim().toLowerCase(), 4, 15 * 60_000)) {
+  if (!(await consumeRateLimit("password-reset:" + clientKey(request) + ":" + input.email.trim().toLowerCase(), 4, 15 * 60_000))) {
     return Response.json({ error: "Too many reset requests. Please wait before trying again." }, { status: 429 });
   }
-  const challenge = requestPasswordReset(input.email);
+  const challenge = await requestPasswordReset(input.email);
   if (!challenge) return Response.json({ delivered: false, message: "If that verified account exists, a reset code has been sent." });
   if (process.env.NODE_ENV === "production" && !isEmailConfigured()) return Response.json({ error: "Password reset email delivery is not configured." }, { status: 503 });
   try {

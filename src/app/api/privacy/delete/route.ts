@@ -9,10 +9,10 @@ export async function POST(request: Request) {
   if (!user) return Response.json({ error: "Sign in to delete your account." }, { status: 401 });
   const input = await request.json() as { confirmation?: unknown };
   if (input.confirmation !== "DELETE MY ACCOUNT") return Response.json({ error: "Explicit deletion confirmation is required." }, { status: 400 });
-  db.transaction(() => {
-    recordAuditEvent({ action: "account.deleted", resourceType: "user", resourceId: user.id, userId: user.id });
-    db.prepare("DELETE FROM users WHERE id = ?").run(user.id);
-  })();
+  await db.transaction(async (transaction) => {
+    await recordAuditEvent({ action: "account.deleted", resourceType: "user", resourceId: user.id, userId: user.id }, transaction);
+    await transaction.run("DELETE FROM users WHERE id = ?", [user.id]);
+  });
   await destroySession();
   return Response.json({ ok: true });
 }

@@ -20,8 +20,8 @@ for (const key of ["GEMINI_API_KEY", "RESEND_API_KEY", "EMAIL_FROM", "TASK_RUNNE
   if (!values[key]?.trim()) errors.push(key + " is required for a production deployment.");
 }
 if (values.EMAIL_FROM?.includes("onboarding@resend.dev")) warnings.push("EMAIL_FROM uses Resend’s development sender; verify your own domain before real-user launch.");
-if (values.DATABASE_URL?.trim()) warnings.push("DATABASE_URL is configured, but the current application runtime still uses SQLite. Complete the repository migration before scaling out.");
-else warnings.push("No DATABASE_URL is configured. Deploy the current build as one long-lived instance with a persistent SQLite volume.");
+if (values.DATABASE_DRIVER === "sqlite") warnings.push("SQLite mode is only suitable for one long-lived instance with a persistent volume; do not use it on Vercel or Render free tier.");
+else if (!values.DATABASE_URL?.trim()) errors.push("DATABASE_URL is required for a serverless deployment. Use a free Neon pooled Postgres connection string.");
 
 for (const warning of warnings) console.warn("WARN: " + warning);
 for (const error of errors) console.error("ERROR: " + error);

@@ -7,7 +7,7 @@ type Props = { params: Promise<{ token: string }> };
 
 export default async function ReviewPage({ params }: Props) {
   const { token } = await params;
-  const review = getReviewByToken(token);
+  const review = await getReviewByToken(token);
   if (!review) notFound();
-  return <ReviewPanel token={token} resume={review.resume} initialComments={getReviewComments(review.shareId)} />;
+  return <ReviewPanel token={token} resume={review.resume} initialComments={await getReviewComments(review.shareId)} />;
 }

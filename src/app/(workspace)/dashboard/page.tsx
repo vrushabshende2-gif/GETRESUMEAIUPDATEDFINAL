@@ -10,6 +10,6 @@ export default async function DashboardPage() {
   if (session.role === "admin") redirect("/admin");
   if (session.role === "recruiter") redirect("/recruiter");
 
-  const data = getCandidateDashboard(session);
+  const data = await getCandidateDashboard(session);
   return <CandidateDashboard name={session.fullName} data={data} />;
 }

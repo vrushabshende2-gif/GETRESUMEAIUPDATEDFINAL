@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   const user = await currentSession();
   if (!user) return Response.json({ error: "Sign in to generate a tailored draft." }, { status: 401 });
   if (user.role !== "candidate") return Response.json({ error: "Resume generation is available to candidate accounts." }, { status: 403 });
-  if (!consumeRateLimit(user.id + ":" + clientKey(request))) {
+  if (!(await consumeRateLimit(user.id + ":" + clientKey(request)))) {
     return Response.json({ error: "Too many AI requests. Try again in a minute." }, { status: 429 });
   }
   try {
@@ -22,8 +22,8 @@ export async function POST(request: Request) {
     if (typeof input.resumeId !== "string" || !input.resumeId || !isValidJobDescription(input.jobDescription)) {
       return Response.json({ error: `Provide a saved resume. ${jobDescriptionRequirement}` }, { status: 400 });
     }
-    const sourceResume = getResumeForUser(user, input.resumeId);
-    const generation = enqueueResumeDraftGeneration({ userId: user.id, resume: sourceResume, jobDescription: input.jobDescription.trim() });
+    const sourceResume = await getResumeForUser(user, input.resumeId);
+    const generation = await enqueueResumeDraftGeneration({ userId: user.id, resume: sourceResume, jobDescription: input.jobDescription.trim() });
     if (generation.status === "complete" && generation.resume) {
       return Response.json({ resume: generation.resume, generation: { traceId: generation.id, cached: true } }, { status: 200 });
     }

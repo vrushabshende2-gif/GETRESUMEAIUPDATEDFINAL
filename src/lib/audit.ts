@@ -1,5 +1,5 @@
 import { randomToken } from "@/lib/auth/security";
-import { db } from "@/lib/db";
+import { db, type DatabaseClient } from "@/lib/db";
 
 type AuditEvent = {
   action: string;
@@ -11,11 +11,11 @@ type AuditEvent = {
 };
 
 /** Records security-relevant state changes without storing private resume content. */
-export function recordAuditEvent(event: AuditEvent) {
-  db.prepare([
+export async function recordAuditEvent(event: AuditEvent, database: DatabaseClient = db) {
+  await database.run([
     "INSERT INTO audit_logs (id, user_id, organization_id, action, resource_type, resource_id, metadata_json, created_at)",
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  ].join(" ")).run(
+  ].join(" "), [
     randomToken(16),
     event.userId || null,
     event.organizationId || null,
@@ -24,5 +24,5 @@ export function recordAuditEvent(event: AuditEvent) {
     event.resourceId,
     JSON.stringify(event.metadata || {}),
     new Date().toISOString(),
-  );
+  ]);
 }

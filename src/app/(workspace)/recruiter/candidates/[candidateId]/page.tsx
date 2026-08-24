@@ -14,7 +14,7 @@ export default async function RecruiterCandidatePage({ params, searchParams }: {
 
   const { candidateId } = await params;
   const { resume } = await searchParams;
-  const candidate = getRecruiterCandidateProfile(user, candidateId, resume);
+  const candidate = await getRecruiterCandidateProfile(user, candidateId, resume);
   if (!candidate) notFound();
 
   return <main className="hub-page recruiter-candidate-page">

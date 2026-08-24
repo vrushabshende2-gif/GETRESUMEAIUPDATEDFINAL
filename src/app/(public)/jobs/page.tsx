@@ -14,10 +14,10 @@ export const dynamic = "force-dynamic";
 export default async function JobsPage() {
   const user = await currentSession();
   if (user?.role === "candidate") {
-    const feed = getCandidateJobFeed(user);
+    const feed = await getCandidateJobFeed(user);
     return <main className="public-hub"><CandidateJobBoard initialJobs={feed.jobs} masterResumeId={feed.masterResumeId} /></main>;
   }
-  const jobs = getPublicJobs();
+  const jobs = await getPublicJobs();
   return (
     <main className="public-hub">
       <nav className="marketing-nav" aria-label="Primary navigation">

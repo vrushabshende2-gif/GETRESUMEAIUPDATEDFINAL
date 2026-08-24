@@ -12,7 +12,7 @@ export async function GET(_: Request, { params }: Context) {
   if (!user) return Response.json({ error: "Sign in to view a resume." }, { status: 401 });
   try {
     const { resumeId } = await params;
-    return Response.json({ resume: getResumeForUser(user, resumeId) }, { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json({ resume: await getResumeForUser(user, resumeId) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "That resume is not available." }, { status: 404 });
   }
@@ -28,7 +28,7 @@ export async function PUT(request: Request, { params }: Context) {
     if (input.changeSummary !== undefined && (typeof input.changeSummary !== "string" || input.changeSummary.length > 160)) {
       return Response.json({ error: "The change description is not valid." }, { status: 400 });
     }
-    return Response.json(saveResume(user, resumeId, input.resume, input.changeSummary));
+    return Response.json(await saveResume(user, resumeId, input.resume, input.changeSummary));
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not save your resume." }, { status: 400 });
   }

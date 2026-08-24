@@ -46,7 +46,7 @@ describe("candidate dashboard", () => {
     database.db.prepare("INSERT INTO jobs (id, title, company, location, employment_type, description, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'published', ?)")
       .run("job-dashboard", "Data Analyst", "GetResume", "Remote", "full-time", "Use SQL and Python to deliver data analysis for product teams.", timestamp);
 
-    const data = dashboard.getCandidateDashboard(user);
+    const data = await dashboard.getCandidateDashboard(user);
 
     expect(data.resumes).toEqual([expect.objectContaining({ id: resume.id, latestAtsScore: 84, title: "Data Analyst" })]);
     expect(data.market.jobCount).toBe(1);

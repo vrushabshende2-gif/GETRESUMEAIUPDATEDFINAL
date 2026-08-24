@@ -12,10 +12,10 @@ export async function POST(request: Request) {
   try {
     const input = await request.json() as { resumeId?: unknown; traceId?: unknown };
     if (typeof input.resumeId !== "string" || !input.resumeId || typeof input.traceId !== "string" || !input.traceId) return Response.json({ error: "Choose a saved resume and assistant suggestion." }, { status: 400 });
-    const sourceResume = getResumeForUser(user, input.resumeId);
-    const stored = getAiGenerationForUser<unknown>(user.id, input.resumeId, input.traceId, "resume_assistant");
+    const sourceResume = await getResumeForUser(user, input.resumeId);
+    const stored = await getAiGenerationForUser<unknown>(user.id, input.resumeId, input.traceId, "resume_assistant");
     const proposal: ResumeAssistantProposal = sanitizeResumeAssistantProposal(stored, sourceResume);
-    const result = saveResume(user, input.resumeId, { ...sourceResume, ...proposal.draft }, "Applied AI assistant proposal");
+    const result = await saveResume(user, input.resumeId, { ...sourceResume, ...proposal.draft }, "Applied AI assistant proposal");
     return Response.json({ resume: result.resume, updatedAt: result.updatedAt, revisionCreated: result.revisionCreated, message: proposal.message });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not apply that assistant proposal." }, { status: 400 });

@@ -11,7 +11,7 @@ export async function GET(_: Request, { params }: Context) {
   if (!user) return Response.json({ error: "Sign in to view version history." }, { status: 401 });
   try {
     const { resumeId } = await params;
-    return Response.json({ revisions: listResumeRevisions(user, resumeId) }, { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json({ revisions: await listResumeRevisions(user, resumeId) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "That version history is not available." }, { status: 404 });
   }
@@ -24,7 +24,7 @@ export async function POST(request: Request, { params }: Context) {
     const { resumeId } = await params;
     const input = await request.json() as { revisionId?: unknown };
     if (typeof input.revisionId !== "string" || !input.revisionId) return Response.json({ error: "Choose a version to restore." }, { status: 400 });
-    return Response.json(restoreResumeRevision(user, resumeId, input.revisionId));
+    return Response.json(await restoreResumeRevision(user, resumeId, input.revisionId));
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not restore that version." }, { status: 400 });
   }

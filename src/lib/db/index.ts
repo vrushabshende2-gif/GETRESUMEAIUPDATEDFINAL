@@ -1,11 +1,50 @@
 import Database from "better-sqlite3";
+import { Pool, neonConfig } from "@neondatabase/serverless";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import WebSocket from "ws";
 
 import { assessmentCatalog } from "@/lib/assessments/catalog";
 
 const databasePath = process.env.DATABASE_PATH || join(process.cwd(), "data", "getresume.db");
-const globalForDatabase = globalThis as unknown as { getResumeDatabase?: Database.Database };
+const configuredDatabaseUrl = process.env.DATABASE_URL?.trim();
+const usePostgres = process.env.DATABASE_DRIVER === "postgres" || (
+  process.env.DATABASE_DRIVER !== "sqlite"
+  && Boolean(configuredDatabaseUrl)
+  && process.env.NODE_ENV !== "test"
+);
+
+type SqlValue = string | number | boolean | null | undefined;
+
+type SQLiteCompatibleStatement = {
+  get(...values: SqlValue[]): unknown;
+  all(...values: SqlValue[]): unknown[];
+  run(...values: SqlValue[]): { changes: number };
+};
+
+export type DatabaseClient = {
+  readonly dialect: "sqlite" | "postgres";
+  /** @deprecated Test-fixture compatibility only. Application code must use async methods. */
+  prepare(query: string): SQLiteCompatibleStatement;
+  get<T>(query: string, values?: SqlValue[]): Promise<T | undefined>;
+  all<T>(query: string, values?: SqlValue[]): Promise<T[]>;
+  run(query: string, values?: SqlValue[]): Promise<{ changes: number }>;
+  transaction<T>(work: (transaction: DatabaseClient) => Promise<T>): Promise<T>;
+};
+
+type GlobalDatabase = {
+  /** Legacy test-fixture handle. New application code uses getResumeDatabaseClient. */
+  getResumeDatabase?: Database.Database;
+  getResumeSqliteDatabase?: Database.Database;
+  getResumePostgresPool?: Pool;
+  getResumeDatabaseClient?: DatabaseClient;
+};
+
+const globalForDatabase = globalThis as unknown as GlobalDatabase;
+
+// Interactive transactions use Neon over WebSockets. This keeps the adapter
+// compatible with Node runtimes that do not expose a built-in WebSocket yet.
+neonConfig.webSocketConstructor = WebSocket;
 
 function createDatabase() {
   mkdirSync(dirname(databasePath), { recursive: true });
@@ -244,6 +283,149 @@ function createDatabase() {
   return database;
 }
 
-export const db = globalForDatabase.getResumeDatabase || createDatabase();
+function databaseValues(values: SqlValue[] = []) {
+  return values.map((value) => value === undefined ? null : value);
+}
 
-if (process.env.NODE_ENV !== "production") globalForDatabase.getResumeDatabase = db;
+function postgresQuery(query: string) {
+  let parameter = 0;
+  return query.replace(/\?/g, () => "$" + (++parameter));
+}
+
+class SqliteDatabaseClient implements DatabaseClient {
+  readonly dialect = "sqlite" as const;
+  private transactionTail: Promise<void> = Promise.resolve();
+
+  constructor(private readonly database: Database.Database) {}
+
+  prepare(query: string): SQLiteCompatibleStatement {
+    return this.database.prepare(query) as unknown as SQLiteCompatibleStatement;
+  }
+
+  async get<T>(query: string, values: SqlValue[] = []) {
+    return this.database.prepare(query).get(...databaseValues(values)) as T | undefined;
+  }
+
+  async all<T>(query: string, values: SqlValue[] = []) {
+    return this.database.prepare(query).all(...databaseValues(values)) as T[];
+  }
+
+  async run(query: string, values: SqlValue[] = []) {
+    const result = this.database.prepare(query).run(...databaseValues(values));
+    return { changes: result.changes };
+  }
+
+  async transaction<T>(work: (transaction: DatabaseClient) => Promise<T>) {
+    const previous = this.transactionTail;
+    let release: (() => void) | undefined;
+    this.transactionTail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = await work(this);
+      this.database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    } finally {
+      release?.();
+    }
+  }
+}
+
+class PostgresDatabaseClient implements DatabaseClient {
+  readonly dialect = "postgres" as const;
+  private readyPromise: Promise<void> | undefined;
+
+  constructor(private readonly pool: Pool) {}
+
+  prepare(): never {
+    throw new Error("Synchronous database statements are unavailable with Postgres. Use db.get, db.all, or db.run.");
+  }
+
+  private async ensureReady() {
+    if (!this.readyPromise) {
+      this.readyPromise = (async () => {
+        const createdAt = new Date().toISOString();
+        for (const assessment of assessmentCatalog) {
+          await this.pool.query(
+            "INSERT INTO assessments (id, title, competency, duration_minutes, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT(id) DO NOTHING",
+            [assessment.id, assessment.title, assessment.competency, assessment.durationMinutes, createdAt],
+          );
+        }
+      })();
+    }
+    return this.readyPromise;
+  }
+
+  async get<T>(query: string, values: SqlValue[] = []) {
+    await this.ensureReady();
+    const result = await this.pool.query(postgresQuery(query), databaseValues(values)) as unknown as { rows: T[] };
+    return result.rows[0];
+  }
+
+  async all<T>(query: string, values: SqlValue[] = []) {
+    await this.ensureReady();
+    const result = await this.pool.query(postgresQuery(query), databaseValues(values)) as unknown as { rows: T[] };
+    return result.rows;
+  }
+
+  async run(query: string, values: SqlValue[] = []) {
+    await this.ensureReady();
+    const result = await this.pool.query(postgresQuery(query), databaseValues(values));
+    return { changes: result.rowCount || 0 };
+  }
+
+  async transaction<T>(work: (transaction: DatabaseClient) => Promise<T>) {
+    await this.ensureReady();
+    const client = await this.pool.connect();
+    const transaction: DatabaseClient = {
+      dialect: "postgres",
+      prepare: () => {
+        throw new Error("Synchronous database statements are unavailable with Postgres. Use db.get, db.all, or db.run.");
+      },
+      get: async <Row>(query: string, values: SqlValue[] = []) => {
+        const result = await client.query(postgresQuery(query), databaseValues(values)) as unknown as { rows: Row[] };
+        return result.rows[0];
+      },
+      all: async <Row>(query: string, values: SqlValue[] = []) => {
+        const result = await client.query(postgresQuery(query), databaseValues(values)) as unknown as { rows: Row[] };
+        return result.rows;
+      },
+      run: async (query: string, values: SqlValue[] = []) => {
+        const result = await client.query(postgresQuery(query), databaseValues(values));
+        return { changes: result.rowCount || 0 };
+      },
+      transaction: async <Result>(nestedWork: (nestedTransaction: DatabaseClient) => Promise<Result>) => nestedWork(transaction),
+    };
+    try {
+      await client.query("BEGIN");
+      const result = await work(transaction);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+function createDatabaseClient(): DatabaseClient {
+  if (!usePostgres) {
+    const sqlite = (process.env.NODE_ENV !== "test" && globalForDatabase.getResumeSqliteDatabase) || createDatabase();
+    globalForDatabase.getResumeDatabase = sqlite;
+    if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") globalForDatabase.getResumeSqliteDatabase = sqlite;
+    return new SqliteDatabaseClient(sqlite);
+  }
+  if (!configuredDatabaseUrl) throw new Error("DATABASE_URL is required when DATABASE_DRIVER=postgres.");
+  const pool = globalForDatabase.getResumePostgresPool || new Pool({ connectionString: configuredDatabaseUrl, max: 1 });
+  globalForDatabase.getResumePostgresPool = pool;
+  return new PostgresDatabaseClient(pool);
+}
+
+export const db = (process.env.NODE_ENV !== "test" && globalForDatabase.getResumeDatabaseClient) || createDatabaseClient();
+
+if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") globalForDatabase.getResumeDatabaseClient = db;

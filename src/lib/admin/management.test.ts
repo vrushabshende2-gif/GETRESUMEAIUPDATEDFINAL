@@ -37,13 +37,13 @@ describe("platform administration", () => {
       .run("candidate-one", "candidate@example.com", "Candidate One", "hash", "candidate", timestamp, timestamp);
     const admin = { id: "admin-one", email: "admin@example.com", fullName: "Admin One", role: "admin" as const, isDiscoverable: false };
 
-    expect(() => management.updateAdminUserRole(admin, admin.id, "candidate")).toThrow("at least one platform administrator");
-    expect(management.updateAdminUserRole(admin, "candidate-one", "recruiter")).toEqual({ id: "candidate-one", role: "recruiter" });
-    expect(management.listAdminUsers(admin)).toEqual(expect.arrayContaining([expect.objectContaining({ id: "candidate-one", role: "recruiter" })]));
+    await expect(management.updateAdminUserRole(admin, admin.id, "candidate")).rejects.toThrow("at least one platform administrator");
+    await expect(management.updateAdminUserRole(admin, "candidate-one", "recruiter")).resolves.toEqual({ id: "candidate-one", role: "recruiter" });
+    await expect(management.listAdminUsers(admin)).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ id: "candidate-one", role: "recruiter" })]));
 
-    expect(management.getPlatformSettings(admin)).toEqual({ marketplaceDiscoveryEnabled: true });
-    expect(management.updatePlatformSettings(admin, { marketplaceDiscoveryEnabled: false })).toEqual({ marketplaceDiscoveryEnabled: false });
-    expect(management.currentPlatformSettings()).toEqual({ marketplaceDiscoveryEnabled: false });
+    await expect(management.getPlatformSettings(admin)).resolves.toEqual({ marketplaceDiscoveryEnabled: true });
+    await expect(management.updatePlatformSettings(admin, { marketplaceDiscoveryEnabled: false })).resolves.toEqual({ marketplaceDiscoveryEnabled: false });
+    await expect(management.currentPlatformSettings()).resolves.toEqual({ marketplaceDiscoveryEnabled: false });
     expect(database.db.prepare("SELECT action FROM audit_logs WHERE action = 'admin.platform_settings_updated'").get()).toEqual({ action: "admin.platform_settings_updated" });
   });
 });
