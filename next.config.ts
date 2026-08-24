@@ -1,7 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  // Vercel packages Next.js functions itself. Next 16.3's Vercel adapter
+  // currently conflicts with standalone tracing, while self-hosted builds
+  // still need it for `node .next/standalone/server.js`.
+  output: process.env.VERCEL ? undefined : "standalone",
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   poweredByHeader: false,
   serverExternalPackages: ["better-sqlite3"],
