@@ -1,0 +1,22 @@
+.admin-management-page { max-width: 1180px; }
+.admin-management-card { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-top: 18px; padding: 22px; border: 1px solid #ead5c4; border-radius: 12px; background: #fffaf5; }
+.admin-management-card h2 { margin: 4px 0 7px; color: var(--ink); font-size: 20px; }
+.admin-management-card p:not(.hub-eyebrow) { max-width: 700px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.admin-management-card--wide { display: block; }
+.admin-management-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; }
+.admin-management-heading > span { color: var(--muted); font-size: 11px; font-weight: 800; }
+.admin-directory { display: grid; margin-top: 15px; border-top: 1px solid #efdfd3; }
+.admin-directory article, .admin-directory form { display: grid; grid-template-columns: minmax(0, 1fr) 145px; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid #efdfd3; }
+.admin-directory form { grid-template-columns: minmax(0, 1fr) minmax(130px, 220px) auto; }
+.admin-directory div { display: grid; gap: 3px; min-width: 0; }
+.admin-directory b { color: var(--ink); font-size: 12px; }
+.admin-directory small, .admin-directory time { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.admin-directory select, .admin-directory input { width: 100%; border: 1px solid #ddc7b7; border-radius: 6px; padding: 8px; background: #fffdf9; color: var(--ink); font: inherit; font-size: 11px; }
+.admin-directory button { min-height: 32px; border: 0; border-radius: 6px; padding: 0 11px; background: var(--orange); color: white; font-size: 10px; font-weight: 900; }
+.admin-directory button:disabled, .admin-directory select:disabled { cursor: wait; opacity: .7; }
+.admin-management-message { margin: 14px 0 0; color: #276b61; font-size: 11px; font-weight: 800; }
+html[data-theme="dark"] .admin-management-card { border-color: #4a3933; background: #271e1c; }
+html[data-theme="dark"] .admin-management-card h2, html[data-theme="dark"] .admin-directory b { color: #fff6ef; }
+html[data-theme="dark"] .admin-directory, html[data-theme="dark"] .admin-directory article, html[data-theme="dark"] .admin-directory form { border-color: #4a3933; }
+html[data-theme="dark"] .admin-directory select, html[data-theme="dark"] .admin-directory input { border-color: #4a3933; background: #2e2421; color: #fff6ef; }
+@media (max-width: 680px) { .admin-management-card { align-items: flex-start; flex-direction: column; }.admin-directory article, .admin-directory form { grid-template-columns: 1fr; }.admin-management-heading { align-items: flex-start; flex-direction: column; } }

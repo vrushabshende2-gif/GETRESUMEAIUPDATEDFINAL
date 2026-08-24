@@ -1,0 +1,9 @@
+html[data-theme="dark"] .template-recommendation {
+  background: #2b211e;
+  border-color: #4a3933;
+  color: #ddcbc0;
+}
+
+html[data-theme="dark"] .template-recommendation b {
+  color: #83d5c7;
+}
