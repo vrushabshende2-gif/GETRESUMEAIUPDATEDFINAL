@@ -21,6 +21,7 @@ export type AdminOrganizationDirectoryEntry = {
   createdAt: string;
   memberCount: number;
   jobCount: number;
+  verified: boolean;
 };
 
 export type PlatformSettings = {
@@ -46,14 +47,26 @@ export async function listAdminUsers(user: SessionUser): Promise<AdminUserDirect
 
 export async function listAdminOrganizations(user: SessionUser): Promise<AdminOrganizationDirectoryEntry[]> {
   requireAdmin(user);
-  const rows = await db.all<{ id: string; name: string; slug: string; created_at: string; member_count: number; job_count: number }>([
+  const rows = await db.all<{ id: string; name: string; slug: string; created_at: string; member_count: number; job_count: number; verified: number }>([
     "SELECT organizations.id, organizations.name, organizations.slug, organizations.created_at,",
-    "COUNT(DISTINCT organization_memberships.user_id) AS member_count, COUNT(DISTINCT jobs.id) AS job_count",
+    "COUNT(DISTINCT organization_memberships.user_id) AS member_count, COUNT(DISTINCT jobs.id) AS job_count,",
+    "CASE WHEN EXISTS (SELECT 1 FROM verified_organizations v WHERE v.organization_id = organizations.id) THEN 1 ELSE 0 END AS verified",
     "FROM organizations LEFT JOIN organization_memberships ON organization_memberships.organization_id = organizations.id",
     "LEFT JOIN jobs ON jobs.organization_id = organizations.id",
     "GROUP BY organizations.id ORDER BY organizations.created_at DESC LIMIT 200",
   ].join(" "));
-  return rows.map((row) => ({ id: row.id, name: row.name, slug: row.slug, createdAt: row.created_at, memberCount: row.member_count, jobCount: row.job_count }));
+  return rows.map((row) => ({ id: row.id, name: row.name, slug: row.slug, createdAt: row.created_at, memberCount: row.member_count, jobCount: row.job_count, verified: Boolean(row.verified) }));
+}
+
+export async function setOrganizationVerification(actor: SessionUser, id: string, verified: boolean) {
+  requireAdmin(actor);
+  if (!(await db.get("SELECT id FROM organizations WHERE id = ?", [id]))) throw new Error("That organization was not found.");
+  return db.transaction(async (transaction) => {
+    if (verified) await transaction.run("INSERT INTO verified_organizations (organization_id, verified_at, verified_by) VALUES (?, ?, ?) ON CONFLICT (organization_id) DO NOTHING", [id, now(), actor.id]);
+    else await transaction.run("DELETE FROM verified_organizations WHERE organization_id = ?", [id]);
+    await recordAuditEvent({ action: verified ? "organization.verified" : "organization.verification_removed", resourceType: "organization", resourceId: id, userId: actor.id }, transaction);
+    return { id, verified };
+  });
 }
 
 export async function updateAdminUserRole(actor: SessionUser, userId: string, role: ManagedRole) {

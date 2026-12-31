@@ -13,6 +13,7 @@ const candidateLinks = [
   { href: "/dashboard", label: "Dashboard", icon: "home" as const },
   { href: "/studio", label: "Resume studio", icon: "document" as const },
   { href: "/jobs", label: "Jobs for you", icon: "briefcase" as const },
+  { href: "/applications", label: "My applications", icon: "document" as const },
   { href: "/assessments", label: "Skill signals", icon: "chart" as const },
 ];
 

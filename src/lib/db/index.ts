@@ -276,6 +276,7 @@ function createDatabase() {
   if (!reviewShareColumns.some((column) => column.name === "revision_id")) database.exec("ALTER TABLE review_shares ADD COLUMN revision_id TEXT REFERENCES resume_revisions(id) ON DELETE SET NULL");
   if (!reviewShareColumns.some((column) => column.name === "show_contact")) database.exec("ALTER TABLE review_shares ADD COLUMN show_contact INTEGER NOT NULL DEFAULT 0");
   database.exec("CREATE TABLE IF NOT EXISTS resume_targets (resume_id TEXT PRIMARY KEY REFERENCES resumes(id) ON DELETE CASCADE, title TEXT NOT NULL, company TEXT NOT NULL, description TEXT NOT NULL)");
+  database.exec("CREATE TABLE IF NOT EXISTS verified_organizations (organization_id TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE, verified_at TEXT NOT NULL, verified_by TEXT REFERENCES users(id) ON DELETE SET NULL)");
   database.transaction(() => {
     const inserted = database.prepare("INSERT OR IGNORE INTO platform_settings (setting_key, value_json, updated_at) VALUES ('migration.discovery_opt_in', 'true', ?)").run(new Date().toISOString());
     if (inserted.changes) database.exec("UPDATE users SET is_discoverable = 0 WHERE role = 'candidate'");

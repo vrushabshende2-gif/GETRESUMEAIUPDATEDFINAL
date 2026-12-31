@@ -75,6 +75,8 @@ Neon’s free allowance and Vercel Hobby limits can change, and a hobby deployme
 
 For the studio and privacy update, run `npm run db:migrate:postgres` against the existing Neon database before deploying the app. The migration adds private job targets and review link preferences. It turns candidate discoverability off once because the old default did not record who explicitly opted in. Existing candidates can enable it again in Settings. New review links expire, and older links show no contact card after migration. Users can revoke their older links from the Share dialog.
 
+The follow-up migration adds administrator-managed organization verification. Only verified organizations can browse candidates who enabled discovery. Existing job postings and direct applications retain their usual access. Administrators should confirm an organization's identity and the recruiter's authority before marking it verified.
+
 Before deploying, run `npm run preflight:deploy`. It checks that required production configuration exists without printing any secret value, warns about Resend’s development sender, and refuses a launch that omits the protected task-runner secret.
 
 ### SQLite backup

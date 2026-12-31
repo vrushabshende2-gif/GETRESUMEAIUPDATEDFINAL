@@ -43,6 +43,19 @@ html[data-theme="dark"] .workspace-shell, html[data-theme="dark"] .access-guard 
 html[data-theme="dark"] .profile-contact-card, html[data-theme="dark"] .assistant-chat { background: #2b211e; border-color: #4a3933; } html[data-theme="dark"] .profile-contact-card__fields input, html[data-theme="dark"] .profile-contact-card__fields select, html[data-theme="dark"] .assistant-chat textarea, html[data-theme="dark"] .assistant-proposal { background: #2e2421; color: #fff6ef; border-color: #4a3933; } html[data-theme="dark"] .profile-contact-card__fields input[readonly] { background: #241a18; color: #c7b7ad; } html[data-theme="dark"] .assistant-proposal ul { color: #ddcbc0; }
 /* Candidate workflow and mobile workspace navigation */
 .workspace-sign-out { border: 0; background: transparent; font: inherit; text-align: left; }
+.application-records { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; padding: 0; list-style: none; }
+.application-records li { background: var(--paper-bright); padding: 18px; border: 1px solid var(--line); border-radius: 10px; }
+.application-records dl, .application-records h2 { margin: 8px 0; }
+.draft-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; padding: 10px 0; overflow-wrap: anywhere; }
+.application-picker { padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
+.application-picker select { display: block; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.settings-name-form { display: grid; gap: 10px; max-width: 400px; }
+.settings-name-form label { display: grid; gap: 5px; }
+.settings-name-form input { border: 1px solid var(--line); border-radius: 6px; min-height: 44px; padding: 8px; font-size: 16px; }
+.pdf-export-preview { margin: 12px 0; }
+.pdf-export-preview iframe { width: 100%; height: min(680px, 70vh); border: 1px solid var(--line); border-radius: 8px; }
+.application-records dt { font-weight: 700; }
+.application-records dd { margin: 0 0 8px; }
 .studio-tabs { flex-wrap: wrap; }
 .studio-tab[aria-pressed="true"] { color: var(--orange-deep); background: var(--orange-soft); }
 .studio-grid { grid-template-columns: minmax(260px, .9fr) minmax(0, 1.45fr); }

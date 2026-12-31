@@ -17,7 +17,7 @@ loadLocalEnvironment();
 const databaseUrl = process.env.DATABASE_URL?.trim();
 const databasePath = process.env.DATABASE_PATH || join(process.cwd(), "data", "getresume.db");
 const tableOrder = [
-  "users", "profile_contacts", "otp_challenges", "sessions", "organizations", "organization_memberships",
+  "users", "profile_contacts", "otp_challenges", "sessions", "organizations", "verified_organizations", "organization_memberships",
   "resumes", "resume_targets", "career_profiles", "career_profile_snapshots", "platform_settings", "resume_revisions", "jobs", "job_applications",
   "assessments", "assessment_attempts", "review_shares", "review_comments", "audit_logs", "ai_generations", "ats_score_history",
   "background_tasks", "rate_limit_counters",

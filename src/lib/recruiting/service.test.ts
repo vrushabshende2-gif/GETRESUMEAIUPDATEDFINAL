@@ -68,6 +68,13 @@ describe("candidate job matching and applications", () => {
     expect(recruiterDashboard.candidates).toHaveLength(0);
     const { updateDiscoverability } = await import("@/lib/auth/service");
     await updateDiscoverability(candidate, true);
+    expect((await recruiting.getRecruiterDashboard(recruiter)).candidates).toHaveLength(0);
+    const org = await database.db.get<{ id: string }>("SELECT organization_id AS id FROM organization_memberships WHERE user_id = ?", [recruiter.id]);
+    const { setOrganizationVerification } = await import("@/lib/admin/management");
+    const admin: SessionUser = { ...recruiter, id: "admin-1", email: "admin@example.com", role: "admin" };
+    insertUser(database.db, admin);
+    await expect(setOrganizationVerification(recruiter, org!.id, true)).rejects.toThrow();
+    await setOrganizationVerification(admin, org!.id, true);
     const discoverableDashboard = await recruiting.getRecruiterDashboard(recruiter);
     const rankedCandidate = discoverableDashboard.candidates.find((item) => item.id === candidate.id);
     expect(discoverableDashboard.candidates).toHaveLength(1);
@@ -79,6 +86,12 @@ describe("candidate job matching and applications", () => {
     const stored = database.db.prepare("SELECT resume_id, resume_revision_id, status FROM job_applications WHERE id = ?").get(application.id) as { resume_id: string; resume_revision_id: string | null; status: string };
     expect(stored).toMatchObject({ resume_id: feed.masterResumeId, status: "submitted" });
     expect(stored.resume_revision_id).toBeTruthy();
+    expect(await recruiting.listCandidateApplications(candidate)).toEqual([expect.objectContaining({ id: application.id, jobTitle: job.title, status: "submitted" })]);
+    await expect(recruiting.manageRecruiterJob(candidate, job.id, { status: "closed" })).rejects.toThrow();
+    await recruiting.manageRecruiterJob(recruiter, job.id, { status: "closed" });
+    await expect(recruiting.getPublishedJob(job.id)).resolves.toBeNull();
+    await expect(recruiting.listCandidateApplications(candidate)).resolves.toHaveLength(1);
+    await recruiting.manageRecruiterJob(recruiter, job.id, { status: "published" });
     expect((await recruiting.getCandidateJobFeed(candidate)).jobs[0].applicationStatus).toBe("submitted");
     expect((await recruiting.getRecruiterDashboard(recruiter)).applications).toEqual(expect.arrayContaining([expect.objectContaining({ id: application.id, status: "submitted", jobTitle: job.title })]));
 

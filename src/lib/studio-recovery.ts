@@ -41,6 +41,6 @@ export function clearDraftBackup(resumeId: string, tab: string) {
 
 export function clearStudioRecovery() {
   for (const key of Object.keys(window.localStorage)) {
-    if (key.startsWith(prefix) || key.startsWith("getresume:resume-draft:v2:") || key === "getresume:job-description:v1") window.localStorage.removeItem(key);
+    if (key.startsWith(prefix) || key.startsWith("getresume:generation:") || key.startsWith("getresume:resume-draft:v2:") || key === "getresume:job-description:v1") window.localStorage.removeItem(key);
   }
 }

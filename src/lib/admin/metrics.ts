@@ -58,6 +58,24 @@ export async function getAdminCandidate(candidateId: string) {
   return (await getAdminCandidateActivity(candidateId))[0] || null;
 }
 
+export async function listAdminCandidateSummaries(search: string, page: number) {
+  const size = 25;
+  const pattern = `%${search.toLowerCase().replace(/[!%_]/g, "!$&")}%`;
+  const filter = search ? " AND (LOWER(u.full_name) LIKE ? ESCAPE '!' OR LOWER(u.email) LIKE ? ESCAPE '!')" : "";
+  const values = search ? [pattern, pattern] : [];
+  const total = await count("SELECT COUNT(*) AS total FROM users u WHERE u.role = 'candidate'" + filter, ...values);
+  const pageCount = Math.max(1, Math.ceil(total / size));
+  const currentPage = Math.min(pageCount, Math.max(1, page));
+  const items = await db.all<{ id: string; full_name: string; last_login_at: string | null; resume_count: number; last_resume_at: string | null }>(`
+    SELECT u.id, u.full_name, u.last_login_at,
+          (SELECT COUNT(*) FROM resumes r WHERE r.owner_id = u.id) AS resume_count,
+          (SELECT MAX(r.updated_at) FROM resumes r WHERE r.owner_id = u.id) AS last_resume_at
+    FROM users u WHERE u.role = 'candidate'${filter}
+    ORDER BY u.last_login_at IS NULL, u.last_login_at DESC, u.created_at DESC, u.id LIMIT ? OFFSET ?`,
+  [...values, size, (currentPage - 1) * size]);
+  return { items, total, pageCount, page: currentPage };
+}
+
 export async function getAdminMetrics() {
   const generations = await db.all<{ status: "complete" | "cached" | "failed" | "pending"; input_tokens_estimate: number; output_tokens_estimate: number; created_at: string; completed_at: string | null }>("SELECT status, input_tokens_estimate, output_tokens_estimate, created_at, completed_at FROM ai_generations");
   const completedLatencies = generations.flatMap((generation) => {

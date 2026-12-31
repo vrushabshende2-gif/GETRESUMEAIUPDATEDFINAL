@@ -336,6 +336,23 @@ export async function getResumeForUser(user: SessionUser, resumeId: string) {
   return parseResume(resume, user, contact);
 }
 
+export async function correctCandidateName(user: SessionUser, name: string, passwordHash: string) {
+  await db.transaction(async (transaction) => {
+    const lock = transaction.dialect === "postgres" ? " FOR UPDATE" : "";
+    const rows = await transaction.all<ResumeRow>("SELECT * FROM resumes WHERE owner_id = ? ORDER BY id" + lock, [user.id]);
+    const result = await transaction.run("UPDATE users SET full_name = ? WHERE id = ? AND password_hash = ?", [name, user.id, passwordHash]);
+    if (!result.changes) throw new Error("Sign in again before changing your name.");
+    const contact = await getProfileContact(user, transaction);
+    for (const row of rows) {
+      const resume = parseResume(row, { ...user, fullName: name }, contact);
+      const timestamp = new Date(Math.max(Date.now(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
+      await transaction.run("UPDATE resumes SET content_json = ?, updated_at = ? WHERE id = ?", [JSON.stringify(resume), timestamp, row.id]);
+      await createRevision(transaction, row.id, resume, "Corrected account name", timestamp);
+    }
+    await recordAuditEvent({ action: "profile.name_corrected", resourceType: "user", resourceId: user.id, userId: user.id }, transaction);
+  });
+}
+
 async function readResumeTarget(database: DatabaseClient, resumeId: string) {
   return database.get<ResumeTarget>("SELECT title, company, description FROM resume_targets WHERE resume_id = ?", [resumeId]);
 }

@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { PDFDocument } from "pdf-lib";
 
 import { createResumePdf } from "@/lib/pdf/resume-pdf";
 import { sampleResume } from "@/lib/resume";
 
 describe("createResumePdf", () => {
+  it("preserves accents and Devanagari in a printable name", async () => {
+    const name = "Élodie — अनन्या";
+    const pdf = await PDFDocument.load(await createResumePdf({ ...sampleResume, name, title: "Développeuse" }));
+    expect(pdf.getTitle()).toBe(name + " - Resume");
+    expect(pdf.getPageCount()).toBeGreaterThan(0);
+  });
+
   it("creates a non-empty PDF document", async () => {
     const bytes = await createResumePdf(sampleResume);
     expect(bytes.slice(0, 5)).toEqual(new Uint8Array([37, 80, 68, 70, 45]));

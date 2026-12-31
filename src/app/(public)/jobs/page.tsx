@@ -5,6 +5,7 @@ import { BrandMark } from "@/components/brand-mark";
 import { CandidateJobBoard } from "@/components/candidate-job-board";
 import { Icon } from "@/components/icons";
 import { PublicJobBoard } from "@/components/public-job-board";
+import { getResumeWorkspace } from "@/lib/db/resumes";
 import { currentSession } from "@/lib/auth/service";
 import { getCandidateJobFeed, getPublicJobs } from "@/lib/recruiting/service";
 
@@ -15,7 +16,8 @@ export default async function JobsPage() {
   const user = await currentSession();
   if (user?.role === "candidate") {
     const feed = await getCandidateJobFeed(user);
-    return <main className="public-hub"><CandidateJobBoard initialJobs={feed.jobs} masterResumeId={feed.masterResumeId} /></main>;
+    const { resumes } = await getResumeWorkspace(user);
+    return <main className="public-hub"><CandidateJobBoard initialJobs={feed.jobs} resumes={resumes} /></main>;
   }
   const jobs = await getPublicJobs();
   return (

@@ -21,6 +21,12 @@ type EditingState = { resume: ResumeDocument; target: ResumeTarget; updatedAt: s
 
 function draftSnapshot(resume: ResumeDocument, target: ResumeTarget) { return JSON.stringify({ resume, target }); }
 
+class GenerationEnded extends Error {}
+
+async function generationFingerprint(value: string) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function rememberOpenResume(resumeId: string) {
   const url = new URL(window.location.href);
   url.searchParams.set("resume", resumeId);
@@ -70,12 +76,14 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
   const jobDescription = target.description;
   const [tab, setTab] = useState<StudioTab>(startStep);
   const [view, setView] = useState<StudioView>("editor");
+  const [pdfPreview, setPdfPreview] = useState<{ url: string; filename: string } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [editorStep, setEditorStep] = useState<"details" | "experience">("details");
   const [undoRemoval, setUndoRemoval] = useState<(() => void) | null>(null);
   const [educationKeys, setEducationKeys] = useState<string[]>([]);
   const [openingVersion, setOpeningVersion] = useState(false);
   const [draftBase, setDraftBase] = useState("");
+  const [pendingGeneration, setPendingGeneration] = useState<{ traceId: string; base: string } | null>(null);
   const [savingState, setSavingState] = useState("Saved to your account");
   const [savingError, setSavingError] = useState("");
   const [conflict, setConflict] = useState<EditingState | null>(null);
@@ -120,6 +128,16 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
   const studioBusy = !recoveryReady || aiState === "loading" || assistantState === "applying" || profileState === "saving" || openingVersion;
   const jobDescriptionLines = jobDescriptionLineCount(jobDescription);
   const templateRecommendation = recommendResumeTemplate(resume, jobDescription, report);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const stored = JSON.parse(window.localStorage.getItem("getresume:generation:" + activeResumeId) ?? "null") as { traceId?: unknown; base?: unknown; expires?: number } | null;
+        setPendingGeneration(stored && typeof stored.traceId === "string" && typeof stored.base === "string" && (stored.expires ?? 0) > Date.now() ? { traceId: stored.traceId, base: stored.base } : null);
+      } catch { setPendingGeneration(null); }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeResumeId]);
 
   const loadRevisions = useCallback(async (resumeId: string) => {
     try {
@@ -597,12 +615,13 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
     for (let attempt = 0; attempt < 45; attempt += 1) {
       const response = await fetch("/api/ai/generations/" + encodeURIComponent(traceId), { cache: "no-store" });
       const payload = await response.json() as { error?: string; generation?: { status?: "pending" | "complete" | "failed"; resume?: GeneratedResumeDraft } };
-      if (!response.ok || payload.generation?.status === "failed") throw new Error(payload.error || "We could not generate a tailored draft.");
+      if (response.status === 404 || response.status === 502 || payload.generation?.status === "failed") throw new GenerationEnded(payload.error || "We could not generate a tailored draft.");
+      if (!response.ok) throw new Error(payload.error || "We couldn't check the draft. Try checking again.");
       if (payload.generation?.status === "complete" && payload.generation.resume) return payload.generation.resume;
       setNotice("Tailoring is queued and will stay separate from your source resume. Checking again shortly…");
       await new Promise<void>((resolve) => window.setTimeout(resolve, 2_000));
     }
-    throw new Error("Tailoring is still queued. Keep this studio open or try again after the background worker has run.");
+    throw new Error("Tailoring is still queued. You can come back and check this same draft.");
   }
 
   async function waitForInterviewPreparation(traceId: string) {
@@ -627,6 +646,40 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
       await new Promise<void>((resolve) => window.setTimeout(resolve, 2_000));
     }
     throw new Error("Career positioning is still queued. Keep this studio open or try again after the background worker has run.");
+  }
+
+  function clearGeneration(resumeId: string) {
+    try { window.localStorage.removeItem("getresume:generation:" + resumeId); } catch {}
+    setPendingGeneration(null);
+  }
+
+  function showGeneratedDraft(draft: GeneratedResumeDraft, base: string) {
+    setDraftBase(base);
+    setPendingDraft(draft);
+    setAcceptSummary(true);
+    setAcceptedBulletIds(draft.bullets.map((bullet) => bullet.id));
+    setAiState("complete");
+    setNotice("Suggestions are ready to review. Nothing is applied until you choose it.");
+  }
+
+  async function resumeGenerationCheck() {
+    if (!pendingGeneration) return;
+    const status = pendingGeneration;
+    const id = activeResumeId;
+    if (status.base !== await generationFingerprint(draftSnapshot(latestDraft.current.resume, latestDraft.current.target))) {
+      setNotice("This resume changed since the draft was requested. Dismiss the old request before generating a new draft.");
+      return;
+    }
+    setAiState("loading");
+    try {
+      const base = draftSnapshot(latestDraft.current.resume, latestDraft.current.target);
+      const draft = await waitForResumeGeneration(status.traceId);
+      showGeneratedDraft(draft, base);
+    } catch (error) {
+      if (error instanceof GenerationEnded) clearGeneration(id);
+      setAiState("error");
+      setNotice(error instanceof Error ? error.message : "We couldn't check the draft.");
+    }
   }
 
   async function generateTailoredDraft() {
@@ -654,14 +707,16 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
         body: JSON.stringify({ resumeId: targetResume.id, jobDescription }),
       });
       const payload = await response.json() as { error?: string; resume?: GeneratedResumeDraft; generation?: { traceId?: string; status?: "pending" | "complete" | "failed" } };
-      const generatedDraft = payload.resume || (response.status === 202 && payload.generation?.traceId ? await waitForResumeGeneration(payload.generation.traceId) : null);
+      let generatedDraft = payload.resume;
+      if (response.status === 202 && payload.generation?.traceId) {
+        const queued = { traceId: payload.generation.traceId, base: await generationFingerprint(base) };
+        try { window.localStorage.setItem("getresume:generation:" + targetResume.id, JSON.stringify({ ...queued, expires: Date.now() + 86_400_000 })); } catch {}
+        setPendingGeneration(queued);
+        try { generatedDraft = await waitForResumeGeneration(queued.traceId); }
+        catch (error) { if (error instanceof GenerationEnded) clearGeneration(targetResume.id); throw error; }
+      }
       if (!response.ok && response.status !== 202 || !generatedDraft) throw new Error(payload.error || "We could not generate a tailored draft.");
-      setDraftBase(base);
-      setPendingDraft(generatedDraft);
-      setAcceptSummary(true);
-      setAcceptedBulletIds(generatedDraft.bullets.map((bullet) => bullet.id));
-      setAiState("complete");
-      setNotice("Suggestions are ready to review. Nothing is applied until you choose it.");
+      showGeneratedDraft(generatedDraft, base);
     } catch (error) {
       setAiState("error");
       setNotice(error instanceof Error ? error.message : "We could not generate a tailored draft.");
@@ -766,6 +821,7 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
     }));
     setPendingDraft(null);
     setSavingState("Unsaved edits");
+    clearGeneration(activeResumeId);
     setNotice("Selected AI suggestions applied. They will be saved as a new version after review.");
   }
 
@@ -802,9 +858,9 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
     } finally { setOpeningVersion(false); }
   }
 
-  async function exportResume() {
+  async function exportResume(preview = false) {
     const current = latestDraft.current.resume;
-    if ((!current.title.trim() || current.title === "Your professional title" || current.experience.some((item) => !item.role.trim() || !item.company.trim()) || current.projects.some((item) => !item.name.trim()) || current.education.some((item) => !item.school.trim() || !item.degree.trim())) && !window.confirm("This resume has unfinished fields. Download it anyway?")) return;
+    if ((!current.title.trim() || current.title === "Your professional title" || current.experience.some((item) => !item.role.trim() || !item.company.trim()) || current.projects.some((item) => !item.name.trim()) || current.education.some((item) => !item.school.trim() || !item.degree.trim())) && !preview && !window.confirm("This resume has unfinished fields. Download it anyway?")) return;
     if (!(await requireSavedDraft())) return;
     const confirmed = latestDraft.current;
     setNotice("");
@@ -820,11 +876,18 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
       const link = document.createElement("a");
       link.href = url;
       const filename = [confirmed.resume.name, confirmed.target.title, "resume"].filter(Boolean).join("-").replace(/[^\p{L}\p{N}]+/gu, "-");
-      link.download = filename + ".pdf";
-      link.click();
-      URL.revokeObjectURL(url);
+      if (preview) {
+        setPdfPreview((prior) => {
+          if (prior) URL.revokeObjectURL(prior.url);
+          return { url, filename: filename + ".pdf" };
+        });
+      } else {
+        link.download = filename + ".pdf";
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      }
       setSavingState(draftSnapshot(latestDraft.current.resume, latestDraft.current.target) === savedSnapshot.current ? "Saved to your account" : "Unsaved edits");
-      setNotice("Your ATS-friendly PDF has downloaded.");
+      setNotice(preview ? "Previewing the exported PDF." : "Your PDF is ready.");
     } catch (error) {
       setSavingState("Unsaved edits");
       setNotice(error instanceof Error ? error.message : "We could not export your resume.");
@@ -882,6 +945,7 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
       {savingError ? <p className="studio-message" role="alert">{savingError}</p> : null}
       {conflict ? <section className="studio-message" aria-label="Saved version conflict"><p>Review the edits shown here, then choose whether to save them or use the version in your account.</p><button type="button" className="version-button" onClick={() => resolveConflict(true)}>Keep the edits shown here</button> <button type="button" className="version-button" onClick={() => resolveConflict(false)}>Use the account version</button></section> : null}
       {notice ? <p className="studio-message" role="status">{notice}</p> : null}
+      {pdfPreview ? <section className="pdf-export-preview" aria-label="Exported PDF preview"><div className="studio-review-actions"><h2>Exported PDF</h2><a className="button" href={pdfPreview.url} download={pdfPreview.filename}>Download this PDF</a><a className="button button--subtle" href={pdfPreview.url} target="_blank" rel="noopener">Open in a new tab</a><button className="button button--subtle" type="button" onClick={() => { URL.revokeObjectURL(pdfPreview.url); setPdfPreview(null); }}>Close</button></div><iframe title="Exported resume PDF" src={pdfPreview.url} /></section> : null}
       {shareOpen ? <ReviewShareDialog key={activeResumeId} resumeId={activeResumeId} prepare={prepareReviewShare} close={() => setShareOpen(false)} /> : null}
       <section className="version-toolbar" aria-label="Resume version controls">
         <label><span>Working version</span><select disabled={studioBusy || assistantState !== "idle"} value={activeResumeId} onChange={(event) => { void selectResume(event.target.value); }}>{resumes.map((item) => <option key={item.id} value={item.id}>{item.isMaster ? "Master resume" : item.name} · v{item.revisionNumber}</option>)}</select></label>
@@ -976,7 +1040,7 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
         <aside className="diagnostics-panel" aria-label="Resume review">
           <div className="panel-heading"><h2>Review your resume</h2></div>
           <p className="panel-copy">Check your details and preview the resume before downloading.</p>
-          <div className="studio-review-actions"><button type="button" className="button button--subtle" onClick={() => setView("preview")}>Preview resume</button><button type="button" className="button" disabled={studioBusy} onClick={() => void exportResume()}>Download PDF</button></div>
+          <div className="studio-review-actions"><button type="button" className="button button--subtle" disabled={studioBusy} onClick={() => void exportResume(true)}>Preview exported PDF</button><button type="button" className="button" disabled={studioBusy} onClick={() => void exportResume()}>Download PDF</button></div>
           {!hasTarget ? <p className="parser-note">Add a detailed job description to see your estimated match.</p> : <details className="studio-advanced"><summary>How this resume matches the job</summary>
           <div className="diagnostics-score"><div className="diagnostics-score__ring"><strong>{report.overall}</strong><span>evidence fit</span></div><div><p>ATS compatibility & job evidence</p><b>{report.atsCompatibility}% parse-safe · {report.jobMatch}% job match</b><small>{report.evidenceQuality}% evidence quality · not a hiring guarantee</small></div></div>
           <div className="diagnostics-section"><div className="diagnostics-section__title"><h2>Explainable score</h2></div><p className="parser-note">{report.scoringProfile.label} · requirement evidence, parser safety, and ABC bullets</p>{report.categories.map((category) => <div className="score-row" key={category.key}><div><span>{category.label}</span><b>{category.value}</b></div><i><i style={{ width: category.value + "%" }} /></i></div>)}</div>
@@ -986,12 +1050,13 @@ export function ResumeStudio({ initialWorkspace, initialProfileContact, initialE
           <div className="diagnostics-section diagnostics-section--findings"><div className="diagnostics-section__title"><h2>Fixes with a reason</h2><span className="diagnostics-count">{report.findings.length}</span></div>{report.findings.map((finding) => <div className={"finding finding--" + finding.severity} key={finding.id}><span className="finding__dot" /><div><b>{finding.title}</b><p>{finding.detail}</p></div></div>)}</div>
           </details>}
           <label className="ai-consent"><input type="checkbox" checked={aiConsent} onChange={(event) => setAiConsent(event.target.checked)} /><span>I consent to send my redacted career evidence and this job description to the configured free-tier Gemini API for these suggestions. Contact details are excluded.</span></label>
-          <button className="generate-button" onClick={() => { void generateTailoredDraft(); }} disabled={studioBusy || !hasTarget}>{aiState === "loading" ? <><span className="button-spinner" /> Tailoring from your evidence…</> : <><Icon name="magic" size={18} /> Generate tailored draft</>}</button>
+          {pendingGeneration && !pendingDraft ? <div className="studio-review-actions"><button type="button" className="button" disabled={studioBusy} onClick={() => void resumeGenerationCheck()}>Check previous draft</button><button type="button" className="button button--subtle" disabled={studioBusy} onClick={() => clearGeneration(activeResumeId)}>Dismiss request</button></div> : null}
+          <button className="generate-button" onClick={() => { void generateTailoredDraft(); }} disabled={studioBusy || !hasTarget || Boolean(pendingGeneration) || Boolean(pendingDraft)}>{aiState === "loading" ? <><span className="button-spinner" /> Tailoring from your evidence…</> : <><Icon name="magic" size={18} /> Generate tailored draft</>}</button>
           <details className="studio-advanced"><summary>Assistant and interview tools</summary>
           <div className="ai-secondary-actions"><button disabled={aiState === "loading"} onClick={() => { void generateCareerStrategy(); }}>Career positioning</button><button disabled={aiState === "loading"} onClick={() => { void generateInterviewPreparation(); }}>Interview practice</button></div>
           <section className="assistant-chat" aria-label="Resume editing assistant"><div className="assistant-chat__heading"><div><p>Gemini resume assistant</p><h2>Ask it to edit your builder</h2></div><Icon name="magic" size={18} /></div><p>It can propose changes across your summary, experience, skills, projects, education, certifications, template, and section order. Your name, email, and contact card stay locked.</p><textarea value={assistantQuestion} onChange={(event) => setAssistantQuestion(event.target.value)} rows={3} maxLength={1600} placeholder="Example: Make my product experience more specific for this job, keep every claim truthful, and move projects above skills." /><button type="button" className="assistant-chat__send" disabled={assistantState !== "idle"} onClick={() => { void askResumeAssistant(); }}>{assistantState === "loading" ? <><span className="button-spinner" /> Preparing a proposal…</> : <><Icon name="arrow-right" size={15} /> Ask assistant</>}</button>{assistantProposal ? <div className="assistant-proposal"><b>{assistantProposal.message}</b>{assistantProposal.changes.length ? <ul>{assistantProposal.changes.map((change) => <li key={change}>{change}</li>)}</ul> : <p>The assistant kept the structure unchanged and made only safe wording edits.</p>}<div><button type="button" onClick={() => { void applyAssistantProposal(); }} disabled={assistantState === "applying"}>{assistantState === "applying" ? "Applying…" : "Apply as new version"}</button><button type="button" onClick={() => { setAssistantProposal(null); setNotice("Assistant proposal discarded. Your resume was not changed."); }}>Discard</button></div></div> : null}</section>
           </details>
-          {pendingDraft ? <section className="ai-review-card"><div><p>AI suggestions — not applied</p><b>Choose only the claims you can verify</b></div><label><input type="checkbox" checked={acceptSummary} onChange={(event) => setAcceptSummary(event.target.checked)} /><span>Replace the profile summary</span></label><p className="ai-review-card__copy">{pendingDraft.summary}</p>{pendingDraft.bullets.map((bullet) => <label key={bullet.id}><input type="checkbox" checked={acceptedBulletIds.includes(bullet.id)} onChange={() => toggleBullet(bullet.id)} /><span>{bullet.text}</span></label>)}<div className="ai-review-card__actions"><button onClick={applyAcceptedSuggestions}>Apply selected</button><button onClick={() => { setPendingDraft(null); setNotice("AI suggestions discarded. Your resume was not changed."); }}>Discard</button></div></section> : null}
+          {pendingDraft ? <section className="ai-review-card"><div><p>AI suggestions — not applied</p><b>Choose only the claims you can verify</b></div><label><input type="checkbox" checked={acceptSummary} onChange={(event) => setAcceptSummary(event.target.checked)} /><span>Replace the profile summary</span></label><div className="draft-comparison"><p><b>Current summary</b><br />{resume.summary || "No summary yet."}</p><p><b>Suggested summary</b><br />{pendingDraft.summary}</p></div>{pendingDraft.bullets.map((bullet) => <label key={bullet.id}><input type="checkbox" checked={acceptedBulletIds.includes(bullet.id)} onChange={() => toggleBullet(bullet.id)} /><div className="draft-comparison"><p><b>Current bullet</b><br />{resume.experience.flatMap((role) => role.bullets).find((item) => item.id === bullet.id)?.text || "Unavailable"}</p><p><b>Suggested bullet</b><br />{bullet.text}</p></div></label>)}<div className="ai-review-card__actions"><button onClick={applyAcceptedSuggestions}>Apply selected</button><button onClick={() => { setPendingDraft(null); clearGeneration(activeResumeId); setNotice("AI suggestions discarded. Your resume was not changed."); }}>Discard</button></div></section> : null}
           {careerStrategy ? <section className="ai-review-card ai-review-card--strategy"><div><p>Career positioning — guidance</p><b>{careerStrategy.positioningSummary}</b></div><div className="strategy-grid"><div><span>Emphasize</span>{careerStrategy.emphasize.map((item) => <p key={item}>{item}</p>)}</div><div><span>Use carefully</span>{careerStrategy.deemphasize.map((item) => <p key={item}>{item}</p>)}</div>{careerStrategy.gapLanguage.length ? <div><span>Truthful framing</span>{careerStrategy.gapLanguage.map((item) => <p key={item}>{item}</p>)}</div> : null}</div></section> : null}
           {interviewPrep ? <section className="ai-review-card ai-review-card--strategy"><div><p>Interview practice</p><b>{interviewPrep.practiceNote}</b></div>{interviewPrep.questions.map((item, index) => <div className="interview-question" key={item.type + "-" + index}><span>{item.type}</span><b>{item.question}</b><p><strong>Why this comes up:</strong> {item.reason}</p><p><strong>Evidence to use:</strong> {item.evidenceToUse}</p><textarea value={practiceAnswers[index] || ""} onChange={(event) => setPracticeAnswers((current) => ({ ...current, [index]: event.target.value }))} rows={4} maxLength={4000} placeholder="Draft your answer here. Keep it truthful and specific." /><button type="button" disabled={answerFeedbackLoading !== null} onClick={() => { void reviewPracticeAnswer(index, item.question); }}>{answerFeedbackLoading === index ? <><span className="button-spinner" /> Reviewing…</> : "Review my answer"}</button>{answerFeedback[index] ? <div className="interview-feedback"><b>{answerFeedback[index].verdict === "ready" ? "Evidence-grounded answer" : answerFeedback[index].verdict === "needs_detail" ? "Add useful detail" : "Verify your evidence"}</b>{answerFeedback[index].strengths.length ? <p><strong>Working:</strong> {answerFeedback[index].strengths.join(" · ")}</p> : null}{answerFeedback[index].improvements.length ? <p><strong>Refine:</strong> {answerFeedback[index].improvements.join(" · ")}</p> : null}{answerFeedback[index].suggestedStructure.length ? <p><strong>Structure:</strong> {answerFeedback[index].suggestedStructure.join(" → ")}</p> : null}</div> : null}</div>)}</section> : null}
           {notice && aiState === "loading" ? <p className="ai-notice">{notice}</p> : <p className="ai-disclaimer">Free-tier Gemini is used only when you opt in. No claim is added without your evidence.</p>}
