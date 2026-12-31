@@ -26,6 +26,42 @@ afterEach(() => {
 });
 
 describe("resume persistence invariants", () => {
+  it("keeps newer saves and the stored target when a stale tab submits a draft", async () => {
+    const { db } = await freshDatabase();
+    const resumes = await import("@/lib/db/resumes");
+    const user = { id: "owner", email: "owner@example.com", fullName: "Owner Example", role: "candidate" as const, isDiscoverable: false };
+    await db.run("INSERT INTO users (id, email, full_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)", [user.id, user.email, user.fullName, "hash", user.role, new Date().toISOString()]);
+    const master = await resumes.getMasterResume(user);
+    const original = await resumes.getResumeEditingState(user, master.id);
+    const target = { title: "Analyst", company: "Example", description: "Review project data." };
+    const first = await resumes.saveResume(user, master.id, { ...master, title: "Analyst" }, undefined, { target, expectedUpdatedAt: original.updatedAt });
+    await expect(resumes.saveResume(user, master.id, master, undefined, { expectedUpdatedAt: original.updatedAt })).rejects.toBeInstanceOf(resumes.ResumeSaveConflict);
+    await expect(resumes.getResumeEditingState(user, master.id)).resolves.toMatchObject({ target, resume: { title: "Analyst" }, updatedAt: first.updatedAt });
+    const branch = await resumes.createResumeBranch(user, { parentResumeId: master.id, target, expectedUpdatedAt: first.updatedAt });
+    await expect(resumes.getResumeEditingState(user, branch.resume.id)).resolves.toMatchObject({ target });
+    await expect(resumes.listResumeRevisions(user, master.id)).resolves.toHaveLength(2);
+  });
+
+  it("hides shared contact data by default and lets only the owner revoke the frozen link", async () => {
+    const { db } = await freshDatabase();
+    const resumes = await import("@/lib/db/resumes");
+    const owner = { id: "owner", email: "owner@example.com", fullName: "Owner Example", role: "candidate" as const, isDiscoverable: false };
+    const other = { ...owner, id: "other", email: "other@example.com" };
+    for (const person of [owner, other]) await db.run("INSERT INTO users (id, email, full_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)", [person.id, person.email, person.fullName, "hash", person.role, new Date().toISOString()]);
+    const resume = await resumes.getMasterResume(owner);
+    const token = await resumes.createReviewShare(owner, resume.id);
+    const explicit = await resumes.createReviewShare(owner, resume.id, { showContact: true, days: 1 });
+    const shared = await resumes.getReviewByToken(token);
+    expect(shared?.resume.email).toBe("");
+    expect((await resumes.getReviewByToken(explicit))?.resume.email).toBe(owner.email);
+    expect((await resumes.listReviewShares(owner, resume.id)).every((item) => item.expires_at)).toBe(true);
+    await expect(resumes.revokeReviewShare(other, resume.id, shared!.shareId)).rejects.toThrow();
+    await resumes.saveResume(owner, resume.id, { ...resume, title: "New title" });
+    expect((await resumes.getReviewByToken(token))?.resume.title).toBe(resume.title);
+    await resumes.revokeReviewShare(owner, resume.id, shared!.shareId);
+    await expect(resumes.getReviewByToken(token)).resolves.toBeNull();
+  });
+
   it("allows exactly one master resume for an account", async () => {
     const { db } = await freshDatabase();
     const timestamp = new Date().toISOString();

@@ -1,5 +1,5 @@
 import { consumeRateLimit } from "@/lib/ai/rate-limit";
-import { authenticateUser } from "@/lib/auth/service";
+import { authenticateUser, EmailVerificationRequired } from "@/lib/auth/service";
 
 export const runtime = "nodejs";
 
@@ -12,6 +12,7 @@ export async function POST(request: Request) {
     const user = await authenticateUser(input.email, input.password);
     return Response.json({ user });
   } catch (error) {
+    if (error instanceof EmailVerificationRequired) return Response.json({ code: "verification_required", error: error.message }, { status: 403 });
     return Response.json({ error: error instanceof Error ? error.message : "We could not sign you in." }, { status: 401 });
   }
 }

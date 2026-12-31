@@ -1,13 +1,8 @@
 import Link from "next/link";
+import { currentSession } from "@/lib/auth/service";
 
 import { BrandMark } from "@/components/brand-mark";
 import { Icon } from "@/components/icons";
-
-const proofPoints = [
-  ["97", "ATS-safe structure"],
-  ["4.8×", "faster tailoring"],
-  ["0", "invented claims"],
-];
 
 const steps = [
   {
@@ -30,7 +25,9 @@ const steps = [
   },
 ];
 
-export default function Home() {
+export default async function Home() {
+  const user = await currentSession();
+  const start = user?.role === "candidate" ? "/studio" : user?.role === "recruiter" ? "/recruiter" : user?.role === "admin" ? "/admin" : "/sign-up?start=resume";
   return (
     <main className="marketing-page">
       <nav className="marketing-nav" aria-label="Primary navigation">
@@ -47,7 +44,7 @@ export default function Home() {
 
         <div className="marketing-nav__actions">
           <Link className="text-link" href="/sign-in">Sign in</Link>
-          <Link className="button button--small" href="/studio">Build my resume <Icon name="arrow-up-right" size={15} /></Link>
+          <Link className="button button--small" href={start}>Build my resume <Icon name="arrow-up-right" size={15} /></Link>
         </div>
       </nav>
 
@@ -55,24 +52,16 @@ export default function Home() {
         <div className="hero-section__copy">
           <p className="eyebrow"><span className="pulse-dot" /> Career strategy, with receipts</p>
           <h1>
-            Put your <em>real work</em>
-            <br />in the room.
+            Tailor your resume<br /> to <em>the job.</em>
           </h1>
           <p className="hero-section__lede">
             Build a role-specific resume that reads beautifully to people and cleanly to applicant tracking systems. No keyword soup. No made-up achievements.
           </p>
           <div className="hero-section__actions">
-            <Link className="button button--large" href="/studio">Start with my experience <Icon name="arrow-right" size={18} /></Link>
+            <Link className="button button--large" href={start}>Start with my experience <Icon name="arrow-right" size={18} /></Link>
             <a className="play-link" href="#how-it-works"><span className="play-link__orb"><Icon name="play" size={14} /></span> See the method</a>
           </div>
-          <div className="hero-proof" aria-label="Product proof points">
-            {proofPoints.map(([value, label]) => (
-              <div key={label} className="hero-proof__item">
-                <strong>{value}</strong>
-                <span>{label}</span>
-              </div>
-            ))}
-          </div>
+          <p className="hero-product-note">Free to use · Review changes before applying · Download as PDF</p>
         </div>
 
         <div className="hero-art" aria-label="A resume quality dashboard preview">
@@ -89,7 +78,7 @@ export default function Home() {
             <div className="resume-fragment__lines"><span /><span /><span /><span /></div>
           </div>
           <div className="score-card">
-            <span>ROLE FIT</span>
+            <span>EXAMPLE FIT</span>
             <strong>86</strong>
             <small>up 12 points</small>
           </div>
@@ -128,7 +117,7 @@ export default function Home() {
           <div>
             <span className="belief-grid__number">02</span>
             <h3>Systems need structure.</h3>
-            <p>Every document is checked for extraction order, contact details, section structure, density, and requirement coverage.</p>
+            <p>See guidance on resume structure, contact details, and how your experience matches the role.</p>
           </div>
           <div>
             <span className="belief-grid__number">03</span>
@@ -140,7 +129,7 @@ export default function Home() {
 
       <section className="cta-section">
         <div><p className="eyebrow"><span className="pulse-dot" /> Your next role is not generic</p><h2>Neither should<br />your resume be.</h2></div>
-        <Link href="/studio" className="button button--light button--large">Build my first version <Icon name="arrow-right" size={18} /></Link>
+        <Link href={start} className="button button--light button--large">Build my first version <Icon name="arrow-right" size={18} /></Link>
       </section>
 
       <footer className="site-footer">

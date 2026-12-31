@@ -19,6 +19,8 @@ export function CandidateDashboard({
   data: CandidateDashboardData;
 }) {
   const firstName = name.trim().split(/\s+/)[0] || "there";
+  const started = data.resumes.some((resume) => resume.started);
+  const latest = data.resumes.filter((resume) => resume.started).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
   const maxWeeklyCount = Math.max(1, ...data.market.weeklyOpenings.map((item) => item.count));
   const maxSkillCount = Math.max(1, ...data.market.skills.map((item) => item.count));
 
@@ -27,21 +29,21 @@ export function CandidateDashboard({
       <section className="hub-hero dashboard-hero">
         <div>
           <span className="eyebrow">Candidate dashboard</span>
-          <h1>Welcome back, {firstName}.</h1>
-          <p>Keep your resumes focused, improve their job fit, and see demand signals from opportunities published here.</p>
+          <h1>{started ? "Welcome back" : "Welcome"}, {firstName}.</h1>
+          <p>{started ? "Pick up your latest resume or tailor a copy for a different job." : "Start with your details and experience. You can add a job description when you’re ready."}</p>
         </div>
-        <Link className="button primary" href="/studio">
-          Open resume studio <Icon name="arrow-right" size={17} />
+        <Link className="button primary" href={latest ? `/studio?resume=${encodeURIComponent(latest.id)}` : "/studio"}>
+          {started ? "Continue your resume" : "Start your resume"} <Icon name="arrow-right" size={17} />
         </Link>
       </section>
 
-      <section className="dashboard-section" aria-labelledby="resumes-heading">
+      {started ? <section className="dashboard-section" aria-labelledby="resumes-heading">
         <div className="dashboard-section-heading">
           <div>
             <span className="eyebrow">Your work</span>
             <h2 id="resumes-heading">Resume workspace</h2>
           </div>
-          <Link href="/studio" className="text-link">Create or tailor a resume <Icon name="arrow-right" size={16} /></Link>
+          <Link href="/studio?step=job" className="text-link">Tailor for a job <Icon name="arrow-right" size={16} /></Link>
         </div>
 
         <div className="dashboard-resume-grid">
@@ -66,14 +68,14 @@ export function CandidateDashboard({
             </article>
           ))}
         </div>
-      </section>
+      </section> : null}
 
       <section className="dashboard-section dashboard-actions" aria-label="Resume actions">
-        <Link href="/studio" className="dashboard-action-card">
+        {started ? <Link href="/studio?step=job" className="dashboard-action-card">
           <span className="icon-orb"><Icon name="target" size={19} /></span>
           <span><strong>Tailor for a role</strong><small>Add a job description and produce a targeted version.</small></span>
           <Icon name="arrow-right" size={18} />
-        </Link>
+        </Link> : null}
         <Link href="/jobs" className="dashboard-action-card">
           <span className="icon-orb"><Icon name="briefcase" size={19} /></span>
           <span><strong>Explore opportunities</strong><small>Find published roles and apply with your best resume.</small></span>
@@ -86,7 +88,7 @@ export function CandidateDashboard({
         </Link>
       </section>
 
-      <section className="dashboard-section market-section" aria-labelledby="market-heading">
+      {data.market.jobCount > 0 ? <section className="dashboard-section market-section" aria-labelledby="market-heading">
         <div className="dashboard-section-heading">
           <div>
             <span className="eyebrow">Marketplace signals</span>
@@ -130,7 +132,7 @@ export function CandidateDashboard({
             </article>
           </div>
         )}
-      </section>
+      </section> : null}
     </main>
   );
 }

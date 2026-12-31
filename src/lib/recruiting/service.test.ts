@@ -65,8 +65,12 @@ describe("candidate job matching and applications", () => {
     }, "Tailored for growth role");
 
     const recruiterDashboard = await recruiting.getRecruiterDashboard(recruiter);
-    const rankedCandidate = recruiterDashboard.candidates.find((item) => item.id === candidate.id);
-    expect(recruiterDashboard.candidates).toHaveLength(1);
+    expect(recruiterDashboard.candidates).toHaveLength(0);
+    const { updateDiscoverability } = await import("@/lib/auth/service");
+    await updateDiscoverability(candidate, true);
+    const discoverableDashboard = await recruiting.getRecruiterDashboard(recruiter);
+    const rankedCandidate = discoverableDashboard.candidates.find((item) => item.id === candidate.id);
+    expect(discoverableDashboard.candidates).toHaveLength(1);
     expect(rankedCandidate).toMatchObject({ resumeId: branch.resume.id, role: "Growth Product Manager" });
     await expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id, branch.resume.id)).resolves.toMatchObject({ id: candidate.id, name: candidate.fullName, title: "Growth Product Manager", match: { targetJobTitle: job.title } });
     await expect(recruiting.getRecruiterCandidateProfile(recruiter, candidate.id, branch.resume.id)).resolves.not.toHaveProperty("email");

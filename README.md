@@ -73,6 +73,8 @@ The runtime has one asynchronous repository layer. It uses SQLite when no `DATAB
 
 Neon’s free allowance and Vercel Hobby limits can change, and a hobby deployment is appropriate for a personal/portfolio launch rather than a contractual production SLA. The application has no paid database, worker, or AI fallback.
 
+For the studio and privacy update, run `npm run db:migrate:postgres` against the existing Neon database before deploying the app. The migration adds private job targets and review link preferences. It turns candidate discoverability off once because the old default did not record who explicitly opted in. Existing candidates can enable it again in Settings. New review links expire, and older links show no contact card after migration. Users can revoke their older links from the Share dialog.
+
 Before deploying, run `npm run preflight:deploy`. It checks that required production configuration exists without printing any secret value, warns about Resend’s development sender, and refuses a launch that omits the protected task-runner secret.
 
 ### SQLite backup

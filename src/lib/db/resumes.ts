@@ -3,6 +3,7 @@ import { hashToken, randomToken } from "@/lib/auth/security";
 import type { SessionUser } from "@/lib/auth/service";
 import { db, type DatabaseClient } from "@/lib/db";
 import { defaultResumeSectionOrder, normalizeResumeDocument, sampleResume, type ResumeDocument } from "@/lib/resume";
+import { emptyResumeTarget, type ResumeTarget } from "@/lib/resume-target";
 
 type ResumeRow = {
   id: string;
@@ -197,8 +198,8 @@ function applyProfileContact(resume: ResumeDocument, user: SessionUser, contact:
   };
 }
 
-export async function getProfileContact(user: SessionUser): Promise<ProfileContact> {
-  const row = await db.get<{ phone_country_code: string; phone_national_number: string; address: string; linkedin: string; github: string; website: string }>("SELECT phone_country_code, phone_national_number, address, linkedin, github, website FROM profile_contacts WHERE user_id = ? LIMIT 1", [user.id]);
+export async function getProfileContact(user: SessionUser, database = db): Promise<ProfileContact> {
+  const row = await database.get<{ phone_country_code: string; phone_national_number: string; address: string; linkedin: string; github: string; website: string }>("SELECT phone_country_code, phone_national_number, address, linkedin, github, website FROM profile_contacts WHERE user_id = ? LIMIT 1", [user.id]);
   return contactFromRow(row);
 }
 
@@ -230,9 +231,9 @@ function normalizedProfileContact(input: ProfileContact): ProfileContact {
 export async function saveProfileContact(user: SessionUser, input: ProfileContact) {
   const contact = normalizedProfileContact(input);
   const timestamp = now();
-  const rows = await db.all<ResumeRow>("SELECT id, owner_id, parent_id, target_job_id, name, content_json, is_master, created_at, updated_at FROM resumes WHERE owner_id = ?", [user.id]);
   let synchronizedResumes = 0;
   await db.transaction(async (transaction) => {
+    const rows = await transaction.all<ResumeRow>("SELECT id, owner_id, parent_id, target_job_id, name, content_json, is_master, created_at, updated_at FROM resumes WHERE owner_id = ? ORDER BY id" + (transaction.dialect === "postgres" ? " FOR UPDATE" : ""), [user.id]);
     await transaction.run([
       "INSERT INTO profile_contacts (user_id, phone_country_code, phone_national_number, address, linkedin, github, website, created_at, updated_at)",
       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -242,8 +243,9 @@ export async function saveProfileContact(user: SessionUser, input: ProfileContac
       const current = normalizeResumeDocument(JSON.parse(row.content_json) as ResumeDocument);
       const next = applyProfileContact(current, user, contact);
       if (stableJson(current) === stableJson(next)) continue;
-      await transaction.run("UPDATE resumes SET content_json = ?, updated_at = ? WHERE id = ? AND owner_id = ?", [JSON.stringify(next), timestamp, row.id, user.id]);
-      await createRevision(transaction, row.id, next, "Updated verified contact details", timestamp);
+      const updatedAt = new Date(Math.max(Date.now(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
+      await transaction.run("UPDATE resumes SET content_json = ?, updated_at = ? WHERE id = ? AND owner_id = ?", [JSON.stringify(next), updatedAt, row.id, user.id]);
+      await createRevision(transaction, row.id, next, "Updated verified contact details", updatedAt);
       synchronizedResumes += 1;
     }
     await recordAuditEvent({ action: "profile.contact_updated", resourceType: "profile_contact", resourceId: user.id, userId: user.id, metadata: { synchronizedResumes } }, transaction);
@@ -305,10 +307,10 @@ async function ensureMasterRow(user: SessionUser): Promise<ResumeRow> {
   return { id: content.id, owner_id: user.id, parent_id: null, target_job_id: null, name: "Master resume", content_json: JSON.stringify(content), is_master: 1, created_at: timestamp, updated_at: timestamp };
 }
 
-async function ownedResume(user: SessionUser, resumeId: string) {
-  const row = await db.get<ResumeRow>([
+async function ownedResume(user: SessionUser, resumeId: string, database = db, lock = false) {
+  const row = await database.get<ResumeRow>([
     "SELECT id, owner_id, parent_id, target_job_id, name, content_json, is_master, created_at, updated_at",
-    "FROM resumes WHERE id = ? AND owner_id = ? LIMIT 1",
+    "FROM resumes WHERE id = ? AND owner_id = ? LIMIT 1" + (lock && database.dialect === "postgres" ? " FOR UPDATE" : ""),
   ].join(" "), [resumeId, user.id]);
   if (!row) throw new Error("This resume is not available in your workspace.");
   return row;
@@ -334,22 +336,54 @@ export async function getResumeForUser(user: SessionUser, resumeId: string) {
   return parseResume(resume, user, contact);
 }
 
-export async function saveResume(user: SessionUser, resumeId: string, resume: ResumeDocument, changeSummary = "Updated resume") {
-  ensureIdentity(user, resume);
-  const [existing, contact] = await Promise.all([ownedResume(user, resumeId), getProfileContact(user)]);
-  const safeContent = { ...applyProfileContact(normalizeResumeDocument(resume), user, contact), id: existing.id };
-  const current = parseResume(existing, user, contact);
-  if (stableJson(current) === stableJson(safeContent)) {
-    return { resume: current, updatedAt: existing.updated_at, revisionCreated: false };
-  }
-  const timestamp = now();
-  await db.transaction(async (transaction) => {
-    await transaction.run("UPDATE resumes SET content_json = ?, updated_at = ? WHERE id = ? AND owner_id = ?", [JSON.stringify(safeContent), timestamp, existing.id, user.id]);
-    await createRevision(transaction, existing.id, safeContent, changeSummary.trim().slice(0, 160) || "Updated resume", timestamp);
-    if (existing.is_master) await recordMasterResumeSnapshot(transaction, user, safeContent, timestamp);
-    await recordAuditEvent({ action: "resume.revised", resourceType: "resume", resourceId: existing.id, userId: user.id }, transaction);
+async function readResumeTarget(database: DatabaseClient, resumeId: string) {
+  return database.get<ResumeTarget>("SELECT title, company, description FROM resume_targets WHERE resume_id = ?", [resumeId]);
+}
+
+async function writeResumeTarget(database: DatabaseClient, resumeId: string, target: ResumeTarget) {
+  await database.run("INSERT INTO resume_targets (resume_id, title, company, description) VALUES (?, ?, ?, ?) ON CONFLICT(resume_id) DO UPDATE SET title = excluded.title, company = excluded.company, description = excluded.description", [resumeId, target.title, target.company, target.description]);
+}
+
+export async function getResumeEditingState(user: SessionUser, resumeId: string) {
+  return db.transaction(async (transaction) => {
+    const row = await ownedResume(user, resumeId, transaction, true);
+    const contact = await getProfileContact(user, transaction);
+    const target = await readResumeTarget(transaction, resumeId);
+    return { resume: parseResume(row, user, contact), target: target ?? emptyResumeTarget, hasSavedTarget: Boolean(target), updatedAt: row.updated_at };
   });
-  return { resume: safeContent, updatedAt: timestamp, revisionCreated: true };
+}
+
+export async function getSavedResumeForExport(user: SessionUser, resumeId: string, expectedUpdatedAt: string) {
+  const editing = await getResumeEditingState(user, resumeId);
+  if (editing.updatedAt !== expectedUpdatedAt) throw new ResumeSaveConflict();
+  return editing.resume;
+}
+
+export class ResumeSaveConflict extends Error {
+  constructor() { super("A newer version was saved. Review the recovered edits before replacing it."); }
+}
+
+export async function saveResume(user: SessionUser, resumeId: string, resume: ResumeDocument, changeSummary = "Updated resume", options: { target?: ResumeTarget; expectedUpdatedAt?: string } = {}) {
+  ensureIdentity(user, resume);
+  return db.transaction(async (transaction) => {
+    const existing = await ownedResume(user, resumeId, transaction, true);
+    const contact = await getProfileContact(user, transaction);
+    if (options.expectedUpdatedAt !== undefined && options.expectedUpdatedAt !== existing.updated_at) throw new ResumeSaveConflict();
+    const safeContent = { ...applyProfileContact(normalizeResumeDocument(resume), user, contact), id: existing.id };
+    const revised = stableJson(parseResume(existing, user, contact)) !== stableJson(safeContent);
+    const priorTarget = options.target && await readResumeTarget(transaction, resumeId);
+    const targetChanged = options.target && (!priorTarget || stableJson(priorTarget) !== stableJson(options.target));
+    if (!revised && !targetChanged) return { resume: safeContent, updatedAt: existing.updated_at, revisionCreated: false };
+    const timestamp = new Date(Math.max(Date.now(), (Date.parse(existing.updated_at) || 0) + 1)).toISOString();
+    await transaction.run("UPDATE resumes SET content_json = ?, updated_at = ? WHERE id = ? AND owner_id = ?", [JSON.stringify(safeContent), timestamp, existing.id, user.id]);
+    if (options.target && targetChanged) await writeResumeTarget(transaction, resumeId, options.target);
+    if (revised) {
+      await createRevision(transaction, existing.id, safeContent, changeSummary.trim().slice(0, 160) || "Updated resume", timestamp);
+      if (existing.is_master) await recordMasterResumeSnapshot(transaction, user, safeContent, timestamp);
+      await recordAuditEvent({ action: "resume.revised", resourceType: "resume", resourceId: existing.id, userId: user.id }, transaction);
+    }
+    return { resume: safeContent, updatedAt: timestamp, revisionCreated: revised };
+  });
 }
 
 /** Backwards-compatible master save for existing callers. */
@@ -358,20 +392,24 @@ export async function saveMasterResume(user: SessionUser, resume: ResumeDocument
   return saveResume(user, master.id, resume, "Updated master resume");
 }
 
-export async function createResumeBranch(user: SessionUser, input: { name?: string; parentResumeId?: string; targetJobId?: string | null }) {
+export async function createResumeBranch(user: SessionUser, input: { name?: string; parentResumeId?: string; targetJobId?: string | null; target?: ResumeTarget; expectedUpdatedAt?: string }) {
   const master = input.parentResumeId ? null : await ensureMasterRow(user);
-  const [parent, contact] = await Promise.all([ownedResume(user, input.parentResumeId || master!.id), getProfileContact(user)]);
+  const parentId = input.parentResumeId || master!.id;
   const id = randomToken(16);
   const timestamp = now();
   const name = (input.name || "Tailored resume").trim().slice(0, 100) || "Tailored resume";
-  const content = { ...parseResume(parent, user, contact), id };
-  await db.transaction(async (transaction) => {
+  const { content, parent } = await db.transaction(async (transaction) => {
+    const parent = await ownedResume(user, parentId, transaction, true);
+    if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== parent.updated_at) throw new ResumeSaveConflict();
+    const content = { ...parseResume(parent, user, await getProfileContact(user, transaction)), id };
     await transaction.run([
       "INSERT INTO resumes (id, owner_id, parent_id, name, target_job_id, content_json, is_master, created_at, updated_at)",
       "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
     ].join(" "), [id, user.id, parent.id, name, input.targetJobId || null, JSON.stringify(content), timestamp, timestamp]);
+    if (input.target) await writeResumeTarget(transaction, id, input.target);
     await createRevision(transaction, id, content, "Created from " + parent.name, timestamp);
     await recordAuditEvent({ action: "resume.branched", resourceType: "resume", resourceId: id, userId: user.id, metadata: { parentResumeId: parent.id } }, transaction);
+    return { content, parent };
   });
   return { resume: content, summary: await summaryFromRow({ id, owner_id: user.id, parent_id: parent.id, target_job_id: input.targetJobId || null, name, content_json: JSON.stringify(content), is_master: 0, created_at: timestamp, updated_at: timestamp }) };
 }
@@ -406,21 +444,23 @@ export async function listResumeRevisions(user: SessionUser, resumeId: string): 
   });
 }
 
-export async function restoreResumeRevision(user: SessionUser, resumeId: string, revisionId: string) {
-  const resume = await ownedResume(user, resumeId);
+export async function restoreResumeRevision(user: SessionUser, resumeId: string, revisionId: string, expectedUpdatedAt?: string) {
+  await ownedResume(user, resumeId);
   const revision = await db.get<RevisionRow>([
     "SELECT id, revision_number, content_json, change_summary, created_at FROM resume_revisions",
     "WHERE id = ? AND resume_id = ? LIMIT 1",
   ].join(" "), [revisionId, resumeId]);
   if (!revision) throw new Error("That resume version is not available.");
-  const restored = { ...applyProfileContact(normalizeResumeDocument(JSON.parse(revision.content_json) as ResumeDocument), user, await getProfileContact(user)), id: resume.id };
-  const timestamp = now();
-  await db.transaction(async (transaction) => {
+  return db.transaction(async (transaction) => {
+    const resume = await ownedResume(user, resumeId, transaction, true);
+    if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== resume.updated_at) throw new ResumeSaveConflict();
+    const restored = { ...applyProfileContact(normalizeResumeDocument(JSON.parse(revision.content_json) as ResumeDocument), user, await getProfileContact(user, transaction)), id: resume.id };
+    const timestamp = new Date(Math.max(Date.now(), (Date.parse(resume.updated_at) || 0) + 1)).toISOString();
     await transaction.run("UPDATE resumes SET content_json = ?, updated_at = ? WHERE id = ? AND owner_id = ?", [JSON.stringify(restored), timestamp, resume.id, user.id]);
     await createRevision(transaction, resume.id, restored, "Restored version " + revision.revision_number, timestamp);
     await recordAuditEvent({ action: "resume.version_restored", resourceType: "resume", resourceId: resume.id, userId: user.id, metadata: { revisionNumber: revision.revision_number } }, transaction);
+    return { resume: restored, updatedAt: timestamp };
   });
-  return { resume: restored, updatedAt: timestamp };
 }
 
 export async function getCareerProfile(user: SessionUser): Promise<CareerProfile> {
@@ -468,28 +508,45 @@ export async function saveCareerProfile(user: SessionUser, profile: CareerProfil
   return { profile, snapshots: await listCareerProfileSnapshots(user), updatedAt: timestamp };
 }
 
-export async function createReviewShare(user: SessionUser, resumeId?: string) {
+export async function createReviewShare(user: SessionUser, resumeId?: string, options: { showContact?: boolean; days?: number; expectedUpdatedAt?: string } = {}) {
   const master = resumeId ? null : await ensureMasterRow(user);
-  const resume = await ownedResume(user, resumeId || master!.id);
-  const latestRevision = await db.get<{ id: string }>("SELECT id FROM resume_revisions WHERE resume_id = ? ORDER BY revision_number DESC LIMIT 1", [resume.id]);
-  if (!latestRevision) throw new Error("Save a resume before creating a review link.");
   const token = randomToken(24);
+  const expiresAt = new Date(Date.now() + (options.days ?? 7) * 86_400_000).toISOString();
   await db.transaction(async (transaction) => {
-    await transaction.run("INSERT INTO review_shares (id, resume_id, revision_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)", [randomToken(16), resume.id, latestRevision.id, hashToken(token), now()]);
+    const resume = await ownedResume(user, resumeId || master!.id, transaction, true);
+    if (options.expectedUpdatedAt !== undefined && options.expectedUpdatedAt !== resume.updated_at) throw new ResumeSaveConflict();
+    const latestRevision = await transaction.get<{ id: string }>("SELECT id FROM resume_revisions WHERE resume_id = ? ORDER BY revision_number DESC LIMIT 1", [resume.id]);
+    if (!latestRevision) throw new Error("Save a resume before creating a review link.");
+    await transaction.run("INSERT INTO review_shares (id, resume_id, revision_id, token_hash, expires_at, created_at, show_contact) VALUES (?, ?, ?, ?, ?, ?, ?)", [randomToken(16), resume.id, latestRevision.id, hashToken(token), expiresAt, now(), options.showContact ? 1 : 0]);
     await recordAuditEvent({ action: "resume.review_shared", resourceType: "resume", resourceId: resume.id, userId: user.id, metadata: { revisionId: latestRevision.id } }, transaction);
   });
   return token;
 }
 
+export async function listReviewShares(user: SessionUser, resumeId: string) {
+  await ownedResume(user, resumeId);
+  return db.all<{ id: string; created_at: string; expires_at: string | null; show_contact: number }>("SELECT id, created_at, expires_at, show_contact FROM review_shares WHERE resume_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC", [resumeId, now()]);
+}
+
+export async function revokeReviewShare(user: SessionUser, resumeId: string, shareId: string) {
+  await ownedResume(user, resumeId);
+  await db.transaction(async (transaction) => {
+    const result = await transaction.run("UPDATE review_shares SET expires_at = ? WHERE id = ? AND resume_id = ?", [now(), shareId, resumeId]);
+    if (!result.changes) throw new Error("This review link was not found.");
+    await recordAuditEvent({ action: "resume.review_revoked", resourceType: "resume", resourceId: resumeId, userId: user.id }, transaction);
+  });
+}
+
 export async function getReviewByToken(token: string) {
-  const share = await db.get<{ share_id: string; content_json: string }>([
-    "SELECT review_shares.id AS share_id, COALESCE(resume_revisions.content_json, resumes.content_json) AS content_json",
+  const share = await db.get<{ share_id: string; content_json: string; show_contact: number }>([
+    "SELECT review_shares.id AS share_id, COALESCE(resume_revisions.content_json, resumes.content_json) AS content_json, review_shares.show_contact",
     "FROM review_shares JOIN resumes ON resumes.id = review_shares.resume_id",
     "LEFT JOIN resume_revisions ON resume_revisions.id = review_shares.revision_id",
     "WHERE review_shares.token_hash = ? AND (review_shares.expires_at IS NULL OR review_shares.expires_at > ?) LIMIT 1",
   ].join(" "), [hashToken(token), now()]);
   if (!share) return null;
-  return { shareId: share.share_id, resume: JSON.parse(share.content_json) as ResumeDocument };
+  const resume = normalizeResumeDocument(JSON.parse(share.content_json) as ResumeDocument);
+  return { shareId: share.share_id, resume: share.show_contact ? resume : { ...resume, email: "", phone: "", location: "", website: "", linkedin: "", github: "" } };
 }
 
 export async function getReviewComments(shareId: string) {

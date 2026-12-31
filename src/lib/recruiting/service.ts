@@ -265,26 +265,29 @@ export async function getCandidateJobFeed(user: SessionUser): Promise<{ masterRe
   return { masterResumeId: resume.id, jobs: matches };
 }
 
-export async function submitCandidateApplication(user: SessionUser, input: { jobId: string; resumeId?: string }) {
+export async function submitCandidateApplication(user: SessionUser, input: { jobId: string; resumeId?: string; expectedUpdatedAt?: string }) {
   if (user.role !== "candidate") throw new Error("Only candidate accounts can submit an application.");
   const job = await getPublishedJob(input.jobId);
   if (!job) throw new Error("That job is not accepting applications.");
   const master = input.resumeId ? null : await getMasterResume(user);
   const resume = await getResumeForUser(user, input.resumeId || master!.id);
-  const [latestRevision, existing] = await Promise.all([
-    db.get<{ id: string }>("SELECT id FROM resume_revisions WHERE resume_id = ? ORDER BY revision_number DESC LIMIT 1", [resume.id]),
-    db.get<{ id: string; status: ApplicationStatus }>("SELECT id, status FROM job_applications WHERE job_id = ? AND user_id = ? LIMIT 1", [job.id, user.id]),
-  ]);
-  if (existing && existing.status !== "withdrawn") throw new Error("You have already applied to this role.");
   const timestamp = now();
-  const id = existing?.id || randomToken(16);
-  if (existing) {
-    await db.run("UPDATE job_applications SET resume_id = ?, resume_revision_id = ?, status = 'submitted', updated_at = ? WHERE id = ?", [resume.id, latestRevision?.id || null, timestamp, id]);
-  } else {
-    await db.run("INSERT INTO job_applications (id, job_id, user_id, resume_id, resume_revision_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)", [id, job.id, user.id, resume.id, latestRevision?.id || null, timestamp, timestamp]);
-  }
-  await recordAuditEvent({ action: "application.submitted", resourceType: "job_application", resourceId: id, userId: user.id, metadata: { jobId: job.id, resumeId: resume.id } });
-  return { id, jobId: job.id, resumeId: resume.id, status: "submitted" as const, createdAt: timestamp };
+  return db.transaction(async (transaction) => {
+    const lock = transaction.dialect === "postgres" ? " FOR UPDATE" : "";
+    const saved = await transaction.get<{ updated_at: string }>("SELECT updated_at FROM resumes WHERE id = ? AND owner_id = ?" + lock, [resume.id, user.id]);
+    if (!saved || (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== saved.updated_at)) throw new Error("This resume changed. Reopen it before applying.");
+    const latestRevision = await transaction.get<{ id: string }>("SELECT id FROM resume_revisions WHERE resume_id = ? ORDER BY revision_number DESC LIMIT 1", [resume.id]);
+    const existing = await transaction.get<{ id: string; status: ApplicationStatus }>("SELECT id, status FROM job_applications WHERE job_id = ? AND user_id = ? LIMIT 1", [job.id, user.id]);
+    if (existing && existing.status !== "withdrawn") throw new Error("You have already applied to this role.");
+    const id = existing?.id || randomToken(16);
+    if (existing) {
+      await transaction.run("UPDATE job_applications SET resume_id = ?, resume_revision_id = ?, status = 'submitted', updated_at = ? WHERE id = ?", [resume.id, latestRevision?.id || null, timestamp, id]);
+    } else {
+      await transaction.run("INSERT INTO job_applications (id, job_id, user_id, resume_id, resume_revision_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)", [id, job.id, user.id, resume.id, latestRevision?.id || null, timestamp, timestamp]);
+    }
+    await recordAuditEvent({ action: "application.submitted", resourceType: "job_application", resourceId: id, userId: user.id, metadata: { jobId: job.id, resumeId: resume.id } }, transaction);
+    return { id, jobId: job.id, resumeId: resume.id, status: "submitted" as const, createdAt: timestamp };
+  });
 }
 
 export async function updateApplicationStatus(user: SessionUser, applicationId: string, status: ApplicationStatus) {

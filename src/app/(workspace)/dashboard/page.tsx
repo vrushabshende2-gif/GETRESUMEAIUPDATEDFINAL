@@ -6,7 +6,7 @@ import { getCandidateDashboard } from "@/lib/candidate-dashboard";
 
 export default async function DashboardPage() {
   const session = await currentSession();
-  if (!session) redirect("/login");
+  if (!session) redirect("/sign-in");
   if (session.role === "admin") redirect("/admin");
   if (session.role === "recruiter") redirect("/recruiter");
 

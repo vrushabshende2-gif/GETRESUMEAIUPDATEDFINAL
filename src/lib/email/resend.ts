@@ -25,7 +25,7 @@ async function providerMessage(response: Response) {
 }
 
 export function isEmailConfigured() {
-  return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+  return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.EMAIL_FROM?.trim());
 }
 
 export async function deliverVerificationCode(email: string, code: string, purpose: "verify_email" | "reset_password" = "verify_email") {

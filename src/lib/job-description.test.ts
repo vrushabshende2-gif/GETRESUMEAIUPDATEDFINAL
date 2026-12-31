@@ -17,9 +17,10 @@ describe("target job description validation", () => {
     expect(hasMinimumJobDescription(value)).toBe(true);
   });
 
-  it("requires twenty useful lines and applies the common character cap", () => {
+  it("accepts a detailed paragraph or twenty useful lines and respects the character cap", () => {
     expect(isValidJobDescription(lines)).toBe(true);
     expect(isValidJobDescription(lines.split("\n").slice(0, -1).join("\n"))).toBe(false);
+    expect(isValidJobDescription("Develop and maintain reliable APIs and collaborate with designers and engineering teams. ".repeat(13))).toBe(true);
     expect(isValidJobDescription("a\n".repeat(maximumJobDescriptionCharacters))).toBe(false);
   });
 });

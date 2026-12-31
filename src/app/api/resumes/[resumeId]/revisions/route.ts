@@ -22,9 +22,10 @@ export async function POST(request: Request, { params }: Context) {
   if (!user) return Response.json({ error: "Sign in to restore a version." }, { status: 401 });
   try {
     const { resumeId } = await params;
-    const input = await request.json() as { revisionId?: unknown };
+    const input = await request.json() as { revisionId?: unknown; expectedUpdatedAt?: unknown };
     if (typeof input.revisionId !== "string" || !input.revisionId) return Response.json({ error: "Choose a version to restore." }, { status: 400 });
-    return Response.json(await restoreResumeRevision(user, resumeId, input.revisionId));
+    if (input.expectedUpdatedAt !== undefined && typeof input.expectedUpdatedAt !== "string") return Response.json({ error: "Choose a valid saved version." }, { status: 400 });
+    return Response.json(await restoreResumeRevision(user, resumeId, input.revisionId, input.expectedUpdatedAt));
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "We could not restore that version." }, { status: 400 });
   }

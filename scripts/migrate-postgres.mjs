@@ -32,6 +32,6 @@ const statements = readFileSync(schemaPath, "utf8")
   .filter(Boolean);
 
 const sql = neon(databaseUrl);
-for (const statement of statements) await sql.query(statement);
+await sql.transaction(statements.map((statement) => sql.query(statement)));
 
 console.log("Applied " + statements.length + " idempotent schema statements to Postgres.");

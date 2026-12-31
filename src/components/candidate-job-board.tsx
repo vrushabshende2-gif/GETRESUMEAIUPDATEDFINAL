@@ -14,7 +14,7 @@ export function CandidateJobBoard({ initialJobs, masterResumeId }: { initialJobs
   const [applying, setApplying] = useState(false);
   const [notice, setNotice] = useState("");
   const selected = jobs.find((job) => job.id === selectedId) || jobs[0];
-  if (!selected) return <section className="hub-page public-job-empty"><p className="hub-eyebrow">Your matching market</p><h1>No open roles<br /><em>just yet.</em></h1><p>Build a strong master resume now. As verified organizations publish roles, this feed will rank the evidence you already have.</p><Link href="/studio" className="button">Build my resume <Icon name="arrow-right" size={17} /></Link></section>;
+  if (!selected) return <section className="hub-page public-job-empty"><p className="hub-eyebrow">Your matching market</p><h1>No open roles<br /><em>just yet.</em></h1><p>Build a strong master resume now. As recruiters publish roles, this feed will rank the evidence you already have.</p><Link href="/studio" className="button">Build my resume <Icon name="arrow-right" size={17} /></Link></section>;
 
   async function applyToSelected() {
     setApplying(true);

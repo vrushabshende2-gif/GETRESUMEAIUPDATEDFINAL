@@ -11,6 +11,7 @@ export type CandidateResumeOverview = {
   updatedAt: string;
   latestAtsScore: number | null;
   targetLabel: string;
+  started: boolean;
 };
 
 export type MarketSkillSignal = {
@@ -38,6 +39,8 @@ type ResumeRow = {
   is_master: number;
   content_json: string;
   target_job_id: string | null;
+  target_title: string | null;
+  target_company: string | null;
   updated_at: string;
 };
 
@@ -118,8 +121,11 @@ export async function getCandidateDashboard(user: SessionUser): Promise<Candidat
   await getResumeWorkspace(user);
 
   const resumeRows = await db.all<ResumeRow>(
-      `SELECT id, name, is_master, content_json, target_job_id, updated_at
-       FROM resumes
+      `SELECT resumes.id, name, is_master, content_json, target_job_id, updated_at,
+              COALESCE(NULLIF(resume_targets.title, ''), jobs.title) AS target_title,
+              COALESCE(NULLIF(resume_targets.company, ''), jobs.company) AS target_company
+       FROM resumes LEFT JOIN resume_targets ON resume_targets.resume_id = resumes.id
+       LEFT JOIN jobs ON jobs.id = resumes.target_job_id
        WHERE owner_id = ?
        ORDER BY is_master DESC, updated_at DESC`, [user.id],
     );
@@ -130,11 +136,12 @@ export async function getCandidateDashboard(user: SessionUser): Promise<Candidat
     return {
       id: row.id,
       name: row.name,
-      title: document.title || "Professional title not set",
+      title: document.title && document.title !== "Your professional title" ? document.title : "Add a professional headline",
       isMaster: Boolean(row.is_master),
       updatedAt: row.updated_at,
       latestAtsScore: score?.overall_score ?? null,
-      targetLabel: row.target_job_id ? "Tailored application resume" : "Master resume",
+      targetLabel: [row.target_title, row.target_company].filter(Boolean).join(" · ") || (row.is_master ? "Master resume" : "Tailored resume"),
+      started: Boolean((document.title && document.title !== "Your professional title") || document.summary || document.experience.length || document.projects.length || document.education.length || document.skills.length),
     };
   }));
 

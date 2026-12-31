@@ -63,7 +63,7 @@ function createDatabase() {
     " full_name TEXT NOT NULL,",
     " password_hash TEXT NOT NULL,",
     " role TEXT NOT NULL DEFAULT 'candidate' CHECK(role IN ('candidate', 'recruiter', 'admin')),",
-    " is_discoverable INTEGER NOT NULL DEFAULT 1,",
+    " is_discoverable INTEGER NOT NULL DEFAULT 0,",
     " email_verified_at TEXT,",
     " last_login_at TEXT,",
     " created_at TEXT NOT NULL",
@@ -270,10 +270,16 @@ function createDatabase() {
     ");",
   ].join("\n"));
   const userColumns = database.prepare("PRAGMA table_info(users)").all() as { name: string }[];
-  if (!userColumns.some((column) => column.name === "is_discoverable")) database.exec("ALTER TABLE users ADD COLUMN is_discoverable INTEGER NOT NULL DEFAULT 1");
+  if (!userColumns.some((column) => column.name === "is_discoverable")) database.exec("ALTER TABLE users ADD COLUMN is_discoverable INTEGER NOT NULL DEFAULT 0");
   if (!userColumns.some((column) => column.name === "last_login_at")) database.exec("ALTER TABLE users ADD COLUMN last_login_at TEXT");
   const reviewShareColumns = database.prepare("PRAGMA table_info(review_shares)").all() as { name: string }[];
   if (!reviewShareColumns.some((column) => column.name === "revision_id")) database.exec("ALTER TABLE review_shares ADD COLUMN revision_id TEXT REFERENCES resume_revisions(id) ON DELETE SET NULL");
+  if (!reviewShareColumns.some((column) => column.name === "show_contact")) database.exec("ALTER TABLE review_shares ADD COLUMN show_contact INTEGER NOT NULL DEFAULT 0");
+  database.exec("CREATE TABLE IF NOT EXISTS resume_targets (resume_id TEXT PRIMARY KEY REFERENCES resumes(id) ON DELETE CASCADE, title TEXT NOT NULL, company TEXT NOT NULL, description TEXT NOT NULL)");
+  database.transaction(() => {
+    const inserted = database.prepare("INSERT OR IGNORE INTO platform_settings (setting_key, value_json, updated_at) VALUES ('migration.discovery_opt_in', 'true', ?)").run(new Date().toISOString());
+    if (inserted.changes) database.exec("UPDATE users SET is_discoverable = 0 WHERE role = 'candidate'");
+  })();
   database.exec([
     "INSERT OR IGNORE INTO resume_revisions (id, resume_id, revision_number, content_json, change_summary, created_at)",
     "SELECT 'legacy-' || resumes.id, resumes.id, 1, resumes.content_json, 'Initial version', resumes.created_at FROM resumes;",

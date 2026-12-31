@@ -55,7 +55,7 @@ export async function registerUser(input: { fullName: string; email: string; con
   const existing = await db.get<{ id: string; email_verified_at: string | null }>("SELECT id, email_verified_at FROM users WHERE email = ?", [email]);
   if (existing?.email_verified_at) throw new Error("An account already exists for this email. Sign in instead.");
   if (!existing) {
-    await db.run("INSERT INTO users (id, email, full_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)", [randomToken(16), email, fullName, await hashPassword(input.password), role, now()]);
+    await db.run("INSERT INTO users (id, email, full_name, password_hash, role, is_discoverable, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)", [randomToken(16), email, fullName, await hashPassword(input.password), role, now()]);
   } else {
     await db.run("UPDATE users SET full_name = ?, password_hash = ?, role = ? WHERE id = ? AND email_verified_at IS NULL", [fullName, await hashPassword(input.password), role, existing.id]);
   }
@@ -78,6 +78,17 @@ export async function requestPasswordReset(email: string) {
   const user = await db.get<{ id: string }>("SELECT id FROM users WHERE email = ? AND email_verified_at IS NOT NULL LIMIT 1", [normalizedEmail]);
   if (!user) return null;
   return issueOtp(normalizedEmail, "reset_password");
+}
+
+export async function requestVerificationCode(email: string, password: string) {
+  const normalized = email.trim().toLowerCase();
+  const user = await db.get<{ password_hash: string; email_verified_at: string | null }>("SELECT password_hash, email_verified_at FROM users WHERE email = ?", [normalized]);
+  if (!user || user.email_verified_at || !(await verifyPassword(password, user.password_hash))) return null;
+  return issueOtp(normalized, "verify_email");
+}
+
+export class EmailVerificationRequired extends Error {
+  constructor() { super("Verify your email before signing in."); }
 }
 
 export async function resetPassword(email: string, code: string, password: string) {
@@ -122,7 +133,7 @@ export async function verifyEmailOtp(email: string, code: string) {
 export async function authenticateUser(email: string, password: string) {
   const user = await db.get<UserRow>("SELECT id, email, full_name, password_hash, role, is_discoverable, email_verified_at FROM users WHERE email = ?", [email.trim().toLowerCase()]);
   if (!user || !(await verifyPassword(password, user.password_hash))) throw new Error("Email or password is incorrect.");
-  if (!user.email_verified_at) throw new Error("Verify your email before signing in.");
+  if (!user.email_verified_at) throw new EmailVerificationRequired();
   return createSession({ id: user.id, email: user.email, fullName: user.full_name, role: user.role, isDiscoverable: Boolean(user.is_discoverable) });
 }
 
